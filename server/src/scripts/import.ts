@@ -38,6 +38,18 @@ function loadJson<T>(file: string): T | null {
 }
 
 // null を undefined に変換しつつ Prisma へ渡すヘルパ
+// 台帳の日付列(YYYY-MM-DD。PLのみ)を Date 列の値にする。キーが無い(CFの取込)ときは触らない
+const LEDGER_DATE_KEYS = ["workDate", "newRegDate", "publishedDate", "eolDate"] as const;
+function ledgerDateFields(p: Record<string, unknown>): Record<string, Date | null> {
+  const out: Record<string, Date | null> = {};
+  for (const k of LEDGER_DATE_KEYS) {
+    if (!(k in p)) continue;
+    const v = p[k];
+    out[k] = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : null;
+  }
+  return out;
+}
+
 function clean<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(obj).filter(([, v]) => v !== undefined)
@@ -93,6 +105,7 @@ async function importProducts(file: string, makerMap: Map<string, number>) {
         ...productFields,
         makerId: makerCode ? makerMap.get(makerCode as string) ?? null : null,
         releaseDate: p.releaseDate ? new Date(p.releaseDate as string) : null,
+        ...ledgerDateFields(p),
       }) as unknown as Prisma.ProductUncheckedCreateInput;
 
       const product = await prisma.product.upsert({

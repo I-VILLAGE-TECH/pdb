@@ -18,11 +18,15 @@ async function main() {
   const sources: Array<{ type: string; values: string[] }> = [];
 
   const products = await prisma.product.findMany({
-    select: { supplier: true, warranty: true, bodyColor: true },
+    select: { supplier: true, warranty: true, bodyColor: true, colorCode: true, colorCategory: true, category: true },
   });
   sources.push({ type: "supplier", values: await distinctValues(products.map((p) => ({ v: p.supplier }))) });
   sources.push({ type: "warranty", values: await distinctValues(products.map((p) => ({ v: p.warranty }))) });
-  sources.push({ type: "body_color", values: await distinctValues(products.map((p) => ({ v: p.bodyColor }))) });
+  // 本体カラーは CF のみ(PL のメーカー独自のカラー名はマスタ登録不要。PL は型番用カラー・カテゴリ(カラー)を管理する)
+  const cfProducts = products.filter((p) => p.category === "CEILING_FAN");
+  sources.push({ type: "body_color", values: await distinctValues(cfProducts.map((p) => ({ v: p.bodyColor }))) });
+  sources.push({ type: "color_code", values: await distinctValues(products.map((p) => ({ v: p.colorCode }))) });
+  sources.push({ type: "color_category", values: await distinctValues(products.map((p) => ({ v: p.colorCategory }))) });
 
   const lighting = await prisma.productLightingAttrs.findMany({
     select: { installationType: true, bulbBase: true, bulbColor: true, material: true },

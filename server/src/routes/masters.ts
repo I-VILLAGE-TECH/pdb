@@ -12,6 +12,8 @@ export const MASTER_TYPES = [
   "bulb_color",
   "light_color",
   "body_color",
+  "color_code",
+  "color_category",
   "material",
   "warranty",
   "motor_type",

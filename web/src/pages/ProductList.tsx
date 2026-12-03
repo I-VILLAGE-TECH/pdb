@@ -87,6 +87,18 @@ function productCol(
   };
 }
 
+// 台帳の日付列(作業日など。PL)。表示は日付のみ、絞り込みは期間
+function ledgerDateCol(key: "workDate" | "newRegDate" | "publishedDate" | "eolDate", label: string): ColumnDef {
+  return {
+    key,
+    label,
+    group: "台帳管理",
+    scope: "PL",
+    render: (p) => (p[key] ? String(p[key]).slice(0, 10) : "-"),
+    filter: { kind: "daterange", paramFrom: `${key}From`, paramTo: `${key}To` },
+  };
+}
+
 function lightingCol(key: string, label: string, opts: Partial<ColumnDef> = {}): ColumnDef {
   return {
     key: `l_${key}`,
@@ -157,6 +169,15 @@ const COLUMNS: ColumnDef[] = [
   }),
   productCol("bodyColor", "本体カラー", "基本", {
     filter: { kind: "multi", param: "bodyColors", options: { facet: "bodyColor" } },
+  }),
+  // PL: 本体カラー=メーカー独自のカラー名(CC列)、型番用カラー=N列、カテゴリ(カラー)=CH列
+  productCol("colorCode", "型番用カラー", "基本", {
+    scope: "PL",
+    filter: { kind: "multi", param: "colorCodes", options: { facet: "colorCode" } },
+  }),
+  productCol("colorCategory", "カテゴリ(カラー)", "基本", {
+    scope: "PL",
+    filter: { kind: "multi", param: "colorCategories", options: { facet: "colorCategory" } },
   }),
   {
     key: "status",
@@ -256,7 +277,14 @@ const COLUMNS: ColumnDef[] = [
   productCol("sortNo", "並び順", "運用", { className: "num" }),
   productCol("shippingLeadTime", "出荷納期", "運用"),
   productCol("fsShippingPattern", "FS送料パターン", "運用"),
-  productCol("memo", "メモ", "運用"),
+  // メモの絞り込みは手書き欄・備考も対象(空白区切りで複数語)
+  productCol("memo", "メモ", "台帳管理", { filter: { kind: "text", param: "memoQ" } }),
+  productCol("note", "手書き欄・備考", "台帳管理"),
+  productCol("inputBy", "入力者", "台帳管理", { scope: "PL", filter: { kind: "text", param: "inputBy" } }),
+  ledgerDateCol("workDate", "作業日"),
+  ledgerDateCol("newRegDate", "新規登録日"),
+  ledgerDateCol("publishedDate", "公開日"),
+  ledgerDateCol("eolDate", "生産終了日"),
   // ---- 照明属性（PLタブ） ----
   lightingCol("installationType", "取付", {
     defaultOn: true,
@@ -340,7 +368,7 @@ const COLUMNS: ColumnDef[] = [
   fanCol("fanGrade", "グレード"),
 ];
 
-const COLUMN_GROUPS = ["基本", "価格", "寸法・共通", "運用", "照明属性", "ファン属性"];
+const COLUMN_GROUPS = ["基本", "価格", "寸法・共通", "運用", "台帳管理", "照明属性", "ファン属性"];
 
 function columnsForTab(tab: TabKey): ColumnDef[] {
   return COLUMNS.filter((c) => {

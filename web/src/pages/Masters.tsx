@@ -233,6 +233,8 @@ export const MASTER_TYPE_LABEL: Record<string, string> = {
   bulb_color: "電球色",
   light_color: "光色",
   body_color: "本体カラー",
+  color_code: "型番用カラー(PL)",
+  color_category: "カテゴリ(カラー)(PL)",
   material: "素材",
   warranty: "保証期間",
   motor_type: "モーター(AC/DC)",

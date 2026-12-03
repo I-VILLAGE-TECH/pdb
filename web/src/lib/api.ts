@@ -92,9 +92,18 @@ export type Product = {
   weightKg: string | null;
   warranty: string | null;
   bodyColor: string | null;
+  colorCode: string | null; // 型番用カラー(PL)
+  colorCategory: string | null; // カテゴリ(カラー)(PL)
   comment: string | null;
   detail: string | null;
   memo: string | null;
+  note: string | null; // 手書き欄(PL) / 備考(CF)
+  // 台帳の作業管理列(PL)。日付は ISO 文字列
+  inputBy: string | null;
+  workDate: string | null;
+  newRegDate: string | null;
+  publishedDate: string | null;
+  eolDate: string | null;
   isNew: boolean;
   isRecommended: boolean;
   isSameDayShipping: boolean;

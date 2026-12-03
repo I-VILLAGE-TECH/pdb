@@ -10,7 +10,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import {
   findMallFileSpec, findMallSetSpec, buildMallFile, buildMallFiles, mallContentType, mallFileTypeOptions,
-  type MallFileSpec,
+  ExportDataError, type MallFileSpec,
 } from "../lib/mallCsv.js";
 import {
   cfComment04, cfComment11, cfComment12, cfComment13, cfComment14, cfComment15, cfComment16, cfExternalCatchCopy,
@@ -57,6 +57,7 @@ import {
   YAHOO_PL_FILE_TYPES,
 } from "../lib/yahoo/yahooPlExport.js";
 
+import { ledgerFilterShape, ledgerFilterWhere } from "../lib/ledgerFilters.js";
 export const exportsRouter = Router();
 
 const exportCategoryEnum = z.enum(["PENDANT_LIGHT", "CEILING_LIGHT", "CEILING_FAN", "OTHER"]);
@@ -79,6 +80,8 @@ export const filterQuery = z.object({
   makerId: z.coerce.number().int().optional(),
   updatedFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   updatedTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  // メモ・入力者・作業日などの台帳の作業管理列(商品一覧と同じ条件)
+  ...ledgerFilterShape,
   // マーク付きのみ出力（クライアントのローカルストレージから商品コードを受け取る）
   productCodes: z.array(z.string().min(1)).max(20000).optional(),
   // ファイル種別: products(商品CSV・既定) / futureshopのサブCSV各種 /
@@ -98,6 +101,7 @@ export function buildWhere(f: Filter): Prisma.ProductWhereInput {
     ...(f.categories && { category: { in: f.categories } }),
     ...(f.status && { status: f.status }),
     ...(f.makerId && { makerId: f.makerId }),
+    AND: ledgerFilterWhere(f),
     ...((f.updatedFrom || f.updatedTo) && {
       updatedAt: {
         ...(f.updatedFrom && { gte: new Date(`${f.updatedFrom}T00:00:00+09:00`) }),
@@ -630,6 +634,10 @@ export async function generateRows(f: Filter, onProgress?: ExportProgress) {
       onProgress?.("生成中", cfs.length, cfs.length);
       return { channel, header, rows, fileType, subMeta };
     }
+    // PLのオプション(FS_goodsOptionPrice)は現在使っていない(業務確認 No.19)
+    if (fileType === "option_basic" || fileType === "option_select") {
+      throw Object.assign(new Error("ペンダントライトのオプションCSVは現在使っていないため出力しません"), { status: 400 });
+    }
     const pls = subProducts.filter((p) => isPL(p) && p.sheetRow != null);
     onProgress?.("生成中", 0, pls.length);
     const header = fsSubCsvHeader(fileType);
@@ -868,6 +876,7 @@ type ExportJob = {
   contentType?: string;
   body?: Buffer;
   error?: string;
+  errors?: string[]; // データ不備の一覧(ExportDataError)
   startedAt: number;
 };
 
@@ -1112,6 +1121,7 @@ async function runExportJob(job: ExportJob, f: Filter) {
   } catch (e) {
     job.status = "ERROR";
     job.error = e instanceof Error ? e.message : String(e);
+    if (e instanceof ExportDataError) job.errors = e.errors;
   }
 }
 
@@ -1150,7 +1160,7 @@ exportsRouter.post("/download", async (req, res, next) => {
     };
     await runExportJob(job, f);
     if (job.status !== "DONE" || !job.body) {
-      return res.status(400).json({ error: job.error ?? "ファイルを作成できませんでした" });
+      return res.status(400).json({ error: job.error ?? "ファイルを作成できませんでした", errors: job.errors });
     }
     const ext = (job.filename ?? "").endsWith(".zip") ? "zip" : "csv";
     const ascii = /^[\x20-\x7e]+$/.test(job.filename ?? "") ? job.filename : `export.${ext}`;

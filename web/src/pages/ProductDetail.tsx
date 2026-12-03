@@ -267,6 +267,7 @@ export function ProductDetail() {
       supplier: product.supplier ?? "",
       comment: product.comment ?? "",
       memo: product.memo ?? "",
+      note: product.note ?? "",
     });
     setEditing(true);
   }
@@ -290,6 +291,7 @@ export function ProductDetail() {
           supplier: form.supplier || null,
           comment: form.comment || null,
           memo: form.memo || null,
+          note: form.note || null,
         }),
       });
       setEditing(false);
@@ -429,6 +431,10 @@ export function ProductDetail() {
               <label>メモ</label>
               <textarea value={form.memo} onChange={(e) => setForm({ ...form, memo: e.target.value })} />
             </div>
+            <div className="field">
+              <label>手書き欄・備考</label>
+              <textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+            </div>
           </div>
         ) : (
           <table>
@@ -476,7 +482,14 @@ export function ProductDetail() {
                   {product.weightKg ? ` / ${product.weightKg}kg` : ""}
                 </td>
                 <td className="muted">本体カラー</td>
-                <td>{product.bodyColor ?? "-"}</td>
+                <td>
+                  {product.bodyColor ?? "-"}
+                  {(product.colorCode || product.colorCategory) && (
+                    <span className="muted">
+                      {" "}(型番用 {product.colorCode ?? "-"} / カテゴリ {product.colorCategory ?? "-"})
+                    </span>
+                  )}
+                </td>
               </tr>
               {product.statusNote && (
                 <tr>
@@ -494,6 +507,29 @@ export function ProductDetail() {
                 <tr>
                   <td className="muted">メモ</td>
                   <td colSpan={3} style={{ whiteSpace: "pre-wrap" }}>{product.memo}</td>
+                </tr>
+              )}
+              {product.note && (
+                <tr>
+                  <td className="muted">手書き欄・備考</td>
+                  <td colSpan={3} style={{ whiteSpace: "pre-wrap" }}>{product.note}</td>
+                </tr>
+              )}
+              {(product.inputBy || product.workDate || product.newRegDate || product.publishedDate || product.eolDate) && (
+                <tr>
+                  <td className="muted">台帳の作業管理</td>
+                  <td colSpan={3}>
+                    {[
+                      ["入力者", product.inputBy],
+                      ["作業日", product.workDate?.slice(0, 10)],
+                      ["新規登録日", product.newRegDate?.slice(0, 10)],
+                      ["公開日", product.publishedDate?.slice(0, 10)],
+                      ["生産終了", product.eolDate?.slice(0, 10)],
+                    ]
+                      .filter(([, v]) => v)
+                      .map(([k, v]) => `${k} ${v}`)
+                      .join(" / ")}
+                  </td>
                 </tr>
               )}
             </tbody>

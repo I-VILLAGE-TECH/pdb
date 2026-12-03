@@ -772,6 +772,68 @@ function setPostageSet(p: ProductFull): string {
   return s;
 }
 
+// ---------------- データ不備の確認 ----------------
+// 現行マクロが MsgBox / Stop で止まる条件。新システムは空欄等で続行していたが、
+// 業務確認 No.40 の回答(何か入っているのに空欄にするのはよくない)により、該当があれば出力を止めて一覧を出す
+const TATAMI_OK = new Set([3, 4, 4.5, 5.9, 6, 8, 10, 12, 14, -1]); // SetName の明るさ(これ以外は停止)
+const KNOWN_ARRIVALS = new Set(["", "即日発送", "在庫切れ", "即日切れ", "予約販売", "生産終了", "即日OFF"]); // SetLeadTimeInstock
+// 出力値のバイト数の上限(LenByte。超えると停止)。列番号は YAHOO_CF_ADD_HEADER
+const BYTE_LIMITS: Array<[string, number]> = [
+  ["name", 150], // SetName(決まった語を削っても超える場合)
+  ["headline", 60],
+  ["caption", 10000],
+  ["explanation", 1000],
+  ["additional1", 10000],
+  ["product-code", 50],
+  ["sp-additional", 9300],
+];
+const LABEL: Record<string, string> = {
+  name: "商品名", headline: "キャッチコピー", caption: "商品説明", explanation: "商品情報",
+  additional1: "フリースペース1", "product-code": "製品コード", "sp-additional": "スマートフォン用フリースペース",
+};
+
+// data_add の対象商品1件の不備(メッセージの配列。無ければ空)
+export function yahooCfDataErrors(p: ProductFull, row: string[] = yahooCfAddRow(p)): string[] {
+  const errs: string[] = [];
+  const col = (h: string) => row[YAHOO_CF_ADD_HEADER.indexOf(h)] ?? "";
+  for (const [h, limit] of BYTE_LIMITS) {
+    const n = sjisLen(col(h));
+    if (n > limit) errs.push(`${LABEL[h]}が ${limit} バイトを超えています(${n} バイト)`);
+  }
+  const code = col("product-code");
+  if ([...code].some((ch) => ch.charCodeAt(0) > 0x7f)) errs.push(`製品コードに全角文字があります(${code})`);
+  // 照明の色合いの選択肢(SetOptions)
+  if (variationAxis(p) === "照明の色合") {
+    for (const o of variationOpts(p)) {
+      if (o !== "" && lightColorId(o) === "") errs.push(`照明の色合いの選択肢が未知の色です(${o})`);
+    }
+  }
+  // 定価(SetOriginalPrice): オープン価格「O」・正の数以外
+  if (setOriginalPrice(p) === "") errs.push(`定価が空または数値ではありません(${exs(p, "listPriceRaw") || "空"})`);
+  // 明るさ(SetName): 照明ありで決まった畳数以外
+  const tatami = exNum(p, "tatamiToRaw") ?? p.fanAttrs?.tatamiTo ?? null;
+  if (tatami != null && cfHasLightModel(p) && !TATAMI_OK.has(Number(tatami))) errs.push(`照度(畳数)が想定外の値です(${tatami})`);
+  // ポイント(SetPointCode)
+  if (isListed(p) && priority(p) !== "△" && priority(p) !== "×" && arrival(p) !== "生産終了") {
+    if (p.pointRate == null || vbRound(Number(p.pointRate)) === 0) errs.push("ポイントが0または空です");
+  }
+  // 本体カラー(SpecMng): 現行はメッセージのみでスペックを出さない
+  const color = p.bodyColor ?? "";
+  if (color !== "" && !BODY_COLOR_SPEC[color]) errs.push(`本体カラーが Yahoo のスペック値に無い色です(${color})`);
+  // ブランドコード(SetBrandCode): メーカーマスタの CF 表記(14)が無いメーカー
+  const notations = (p.maker?.cfNotations ?? {}) as Record<string, unknown>;
+  if (!p.maker || !("14" in notations)) errs.push(`メーカーの Yahoo ブランドコードが未設定です(${p.maker?.makerCode ?? "メーカーなし"})`);
+  // 発送日情報(SetLeadTimeInstock)
+  const st = arrival(p);
+  if (!KNOWN_ARRIVALS.has(st)) errs.push(`入荷予定(生産ステータス)が想定外の値です(${st})`);
+  if (normalLeadTimeCell(p) === "") errs.push("通常納期が入力されていません");
+  else if (st === "" || st === "即日OFF" || (st === "即日切れ" && !(arrivalText(p) !== "" || exNum(p, "identNo") === 3))) {
+    const lt = vbRound(Number(normalLeadTimeCell(p) || 0) + addLeadTime(p, 1));
+    if (lt === 2 || (lt >= 7 && lt <= 9)) errs.push(`通常納期+追加納期1 が ${lt} 日で、発送日情報に対応する値がありません`);
+  }
+  return errs;
+}
+
 // data_add 1行(SetOverwriteCSV_Yahoo)
 export function yahooCfAddRow(p: ProductFull): string[] {
   const sp = specs(p);
