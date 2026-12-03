@@ -34,11 +34,23 @@ async function downloadByPost(url: string, body: Record<string, unknown>) {
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error((err as { error?: string }).error ?? `HTTP ${res.status}`);
+    const err = (await res.json().catch(() => ({}))) as { error?: string; errors?: string[] };
+    // データ不備で止めた場合は一覧(先頭50件)も表示する
+    const list = err.errors ?? [];
+    throw new Error(
+      [err.error ?? `HTTP ${res.status}`, ...list.slice(0, 50), ...(list.length > 50 ? [`ほか ${list.length - 50} 件`] : [])].join("\n")
+    );
   }
   await saveBlobResponse(res);
 }
+
+// 台帳の日付列(PL)。CSV出力の絞り込みで1つ選んで期間を指定する
+const LEDGER_DATE_OPTIONS = [
+  { key: "workDate", label: "作業日" },
+  { key: "newRegDate", label: "新規登録日" },
+  { key: "publishedDate", label: "公開日" },
+  { key: "eolDate", label: "生産終了日" },
+] as const;
 
 // レスポンスをファイル保存(Content-Dispositionのfilename*を優先)
 async function saveBlobResponse(res: Response) {
@@ -80,6 +92,14 @@ export function CsvExport() {
     status: "",
     updatedFrom: "",
     updatedTo: "",
+    memoQ: "", // メモ・手書き欄の部分一致
+    inputBy: "", // 入力者(PL)
+  });
+  // 台帳の日付列の絞り込み(作業日など。PL)
+  const [ledgerDate, setLedgerDate] = useState<{ field: string; from: string; to: string }>({
+    field: "workDate",
+    from: "",
+    to: "",
   });
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
@@ -114,6 +134,8 @@ export function CsvExport() {
     for (const [k, v] of Object.entries(filters)) {
       if (v) body[k] = v;
     }
+    if (ledgerDate.from) body[`${ledgerDate.field}From`] = ledgerDate.from;
+    if (ledgerDate.to) body[`${ledgerDate.field}To`] = ledgerDate.to;
     if (markedOnly) body.productCodes = [...marks];
     if (fileType !== "products") body.fileType = fileType;
     return body;
@@ -202,8 +224,8 @@ export function CsvExport() {
   // futureshopのファイル種別(現行Excelのボタンと同じ粒度。セットはZIPでまとめて出力)
   // PLブック(ペンダントライト一覧)とCFブック(シーリングファン一覧)でボタン構成が異なる
   const FS_FILE_TYPES_PL = [
+    // PLのオプション(FS_goodsOptionPrice)は現在使っていないため出さない(業務確認 No.19)
     { key: "products", label: "商品CSV(FS_ccGoods)" },
-    { key: "option_set", label: "オプション(PL・基本+選択肢の2ファイル)" },
     { key: "variation_set_new", label: "バリエーション NewItem(PL・4ファイル)" },
     { key: "variation_set_update", label: "バリエーション Update(PL・4ファイル)" },
     { key: "category", label: "グループひもづけ(PL・カテゴリCSV)" },
@@ -245,6 +267,11 @@ export function CsvExport() {
             onClick={() => {
               setCategoryTab(t.key);
               setPreview(null);
+              // 入力者・台帳の日付はPLだけの条件。CFタブでは隠れるので解除する
+              if (t.key === "CEILING_FAN") {
+                setFilters((f) => ({ ...f, inputBy: "" }));
+                setLedgerDate((d) => ({ ...d, from: "", to: "" }));
+              }
               // タブ側に無い種別(CF専用のタグ等)が選ばれていたら商品CSVに戻す
               const book = t.key === "CEILING_FAN" ? "CF" : "PL";
               const types = isFutureshop
@@ -257,7 +284,7 @@ export function CsvExport() {
           </button>
         ))}
       </div>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error" style={{ whiteSpace: "pre-wrap" }}>{error}</div>}
 
       <div className="panel">
         <h3 style={{ marginTop: 0 }}>出力先</h3>
@@ -371,6 +398,58 @@ export function CsvExport() {
             >
               マークをクリア
             </button>
+          )}
+        </div>
+        <div className="toolbar" style={{ marginTop: 8, marginBottom: 0 }}>
+          <input
+            type="search"
+            placeholder="メモ・手書き欄（空白区切りで複数語）"
+            value={filters.memoQ}
+            onChange={(e) => set("memoQ", e.target.value)}
+            style={{ minWidth: 240 }}
+          />
+          {categoryTab === "PENDANT_LIGHT" && (
+            <>
+              <input
+                type="search"
+                placeholder="入力者"
+                value={filters.inputBy}
+                onChange={(e) => set("inputBy", e.target.value)}
+                style={{ width: 120 }}
+              />
+              <span className="date-filter">
+                <select
+                  value={ledgerDate.field}
+                  onChange={(e) => {
+                    setLedgerDate({ ...ledgerDate, field: e.target.value });
+                    setPreview(null);
+                  }}
+                >
+                  {LEDGER_DATE_OPTIONS.map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  value={ledgerDate.from}
+                  onChange={(e) => {
+                    setLedgerDate({ ...ledgerDate, from: e.target.value });
+                    setPreview(null);
+                  }}
+                />
+                <span className="muted">〜</span>
+                <input
+                  type="date"
+                  value={ledgerDate.to}
+                  onChange={(e) => {
+                    setLedgerDate({ ...ledgerDate, to: e.target.value });
+                    setPreview(null);
+                  }}
+                />
+              </span>
+            </>
           )}
         </div>
         {markedOnly && marks.size === 0 && (

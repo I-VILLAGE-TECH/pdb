@@ -231,7 +231,9 @@ model Product {
   moneyBackDays    Int?     @map("money_back_days") // 90日返金
   countryOfOrigin  String?  @map("country_of_origin") // 生産国
   goodDesignYear   Int?     @map("good_design_year") // GoodDesign受賞年
-  bodyColor        String?  @map("body_color") // 本体カラー / メーカーカラー
+  bodyColor        String?  @map("body_color") // 本体カラー(CF) / メーカー独自のカラー名(PL CC列。マスタ登録不要)
+  colorCode        String?  @map("color_code") // 型番用カラー(PL N列。CL/WH/BK…)
+  colorCategory    String?  @map("color_category") // カテゴリ(カラー)(PL CH列。グループ用の一般的な色)
 
   // 文章
   comment      String? @db.Text // 商品コメント / メイン紹介文
@@ -249,7 +251,15 @@ model Product {
   fsShippingPattern String? @map("fs_shipping_pattern") // FS送料パターン
   relatedProducts  String? @map("related_products") // 関連商品
   exampleUrl       String? @map("example_url") // 事例写真リンクURL
-  memo             String? @db.Text // 作業メモ欄 / 備考 / 手書き欄
+  memo             String? @db.Text // メモ(PL EQ列 備考 / CF F列 作業メモ欄)
+  note             String? @db.Text // 手書き欄(PL EF列。キーワード) / 備考(CF CZ列)
+
+  // 台帳の作業管理列(PL EK〜EO列)。日付でないセル(★・△や文字付き)は extra.ledgerDateTexts に原文を残す
+  workDate      DateTime? @map("work_date") @db.Date // 作業日
+  inputBy       String?   @map("input_by") // 入力者
+  newRegDate    DateTime? @map("new_reg_date") @db.Date // 新規登録日
+  publishedDate DateTime? @map("published_date") @db.Date // 公開日
+  eolDate       DateTime? @map("eol_date") @db.Date // 生産終了(日付)
   extra            Json? // 移行時に未マッピングの列を退避
 
   lightingAttrs ProductLightingAttrs?

@@ -7,6 +7,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { contentTypeFor, removeFile, saveFile } from "../lib/storage.js";
 import { withImageUrls } from "../lib/imageAssets.js";
+import { ledgerFilterShape, ledgerFilterWhere } from "../lib/ledgerFilters.js";
 
 export const productsRouter = Router();
 
@@ -38,6 +39,9 @@ const listQuery = z.object({
   makerIds: z.array(z.number().int()).optional(),
   suppliers: z.array(z.string()).optional(),
   bodyColors: z.array(z.string()).optional(),
+  colorCodes: z.array(z.string()).optional(), // 型番用カラー(PL)
+  colorCategories: z.array(z.string()).optional(), // カテゴリ(カラー)(PL)
+  ...ledgerFilterShape, // メモ・入力者・作業日などの台帳の作業管理列
   installationTypes: z.array(z.string()).optional(),
   bulbColors: z.array(z.string()).optional(),
   bulbBases: z.array(z.string()).optional(),
@@ -124,6 +128,9 @@ function buildListWhere(q: z.infer<typeof exportFilter>): Prisma.ProductWhereInp
     ...(q.makerIds && { makerId: { in: q.makerIds } }),
     ...(q.suppliers && { supplier: { in: q.suppliers } }),
     ...(q.bodyColors && { bodyColor: { in: q.bodyColors } }),
+    ...(q.colorCodes && { colorCode: { in: q.colorCodes } }),
+    ...(q.colorCategories && { colorCategory: { in: q.colorCategories } }),
+    AND: ledgerFilterWhere(q),
     ...(Object.keys(lightingWhere).length > 0 && { lightingAttrs: lightingWhere }),
     ...(Object.keys(fanWhere).length > 0 && { fanAttrs: fanWhere }),
     ...(priceRange && { totalPrice: priceRange }),
@@ -267,6 +274,8 @@ productsRouter.post("/export", handleExport);
 const facetFields = z.enum([
   "supplier",
   "bodyColor",
+  "colorCode",
+  "colorCategory",
   "installationType",
   "bulbColor",
   "bulbBase",
@@ -293,7 +302,7 @@ productsRouter.get("/facets", async (req, res, next) => {
     };
 
     let values: unknown[] = [];
-    if (field === "supplier" || field === "bodyColor") {
+    if (field === "supplier" || field === "bodyColor" || field === "colorCode" || field === "colorCategory") {
       const rows = await prisma.product.findMany({
         where: productWhere,
         distinct: [field],
@@ -462,6 +471,8 @@ const productBody = z.object({
   countryOfOrigin: z.string().nullish(),
   goodDesignYear: z.number().int().nullish(),
   bodyColor: z.string().nullish(),
+  colorCode: z.string().nullish(),
+  colorCategory: z.string().nullish(),
   // 文章
   comment: z.string().nullish(),
   detail: z.string().nullish(),
@@ -475,6 +486,8 @@ const productBody = z.object({
   relatedProducts: z.string().nullish(),
   exampleUrl: z.string().nullish(),
   memo: z.string().nullish(),
+  note: z.string().nullish(),
+  inputBy: z.string().nullish(),
   // 種別拡張属性（ネスト）
   lightingAttrs: lightingAttrsBody.optional(),
   fanAttrs: fanAttrsBody.optional(),

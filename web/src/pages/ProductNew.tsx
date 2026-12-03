@@ -58,7 +58,9 @@ const PRODUCT_SECTIONS: Array<{ title: string; fields: Field[] }> = [
       { key: "moneyBackDays", label: "返金保証(日)", type: "number" },
       { key: "countryOfOrigin", label: "生産国" },
       { key: "goodDesignYear", label: "GoodDesign受賞年", type: "number" },
-      { key: "bodyColor", label: "本体カラー", master: "body_color" },
+      { key: "bodyColor", label: "本体カラー（PLはメーカー独自のカラー名）", master: "body_color" },
+      { key: "colorCode", label: "型番用カラー（PL）", master: "color_code" },
+      { key: "colorCategory", label: "カテゴリ（カラー）（PL）", master: "color_category" },
     ],
   },
   {
@@ -80,6 +82,8 @@ const PRODUCT_SECTIONS: Array<{ title: string; fields: Field[] }> = [
       { key: "relatedProducts", label: "関連商品" },
       { key: "exampleUrl", label: "事例写真URL" },
       { key: "memo", label: "メモ", type: "textarea" },
+      { key: "note", label: "手書き欄・備考", type: "textarea" },
+      { key: "inputBy", label: "入力者" },
     ],
   },
 ];

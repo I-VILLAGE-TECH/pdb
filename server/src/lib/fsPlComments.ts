@@ -383,7 +383,8 @@ export function plComment06(p: ProductFull): string {
   const other = isOtherSheet(p);
 
   // --- 商品詳細情報テーブル ---
-  // カラー行: 取込時にbodyColorが色コード(13列)でフォールバックされることがあるため、コード値(英大文字)は現行同様に空扱い
+  // カラー行: メーカー独自のカラー名(CC列)。コード値(英字1〜3文字)は現行同様に空扱い
+  // (2026-12 までは取込時に色コード(N列)で補っていたため、再取込前のデータにはコード値が残っている)
   const colorName = p.bodyColor && !/^[A-Za-z]{1,3}$/.test(p.bodyColor) ? p.bodyColor : "";
   // サイズは取込時の生値(小数あり)を優先。無ければ整数カラム
   const st = (plExtraOf(p).sizeText ?? {}) as Record<string, string | null | undefined>;

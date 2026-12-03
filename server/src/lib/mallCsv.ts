@@ -64,6 +64,14 @@ export type MallSetSpec = {
   zipName: (stamp: string) => string;
 };
 
+// データ不備で出力を止めるときのエラー。errors は「商品コード: 内容」の一覧(画面に表示する)
+export class ExportDataError extends Error {
+  status = 400;
+  constructor(message: string, readonly errors: string[]) {
+    super(message);
+  }
+}
+
 export const MALL_FILE_SPECS: MallFileSpec[] = [...YAHOO_FILE_SPECS, ...AMAZON_FILE_SPECS];
 export const MALL_SET_SPECS: MallSetSpec[] = [...YAHOO_SET_SPECS, ...AMAZON_SET_SPECS];
 
