@@ -8,6 +8,8 @@ import {
   KIND_LABEL,
   Product,
   STATUS_LABEL,
+  CF_ARRIVAL_OPTIONS,
+  cfArrivalLabel,
   Variation,
   yen,
 } from "../lib/api";
@@ -100,6 +102,8 @@ export function ProductDetail() {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Record<string, string>>({});
+  // CF の状態は台帳 C 列「入荷予定」の値で持つ(要望3)
+  const isCf = product?.category === "CEILING_FAN";
   const [saving, setSaving] = useState(false);
   const [suppliers, setSuppliers] = useState<string[]>([]);
 
@@ -258,6 +262,7 @@ export function ProductDetail() {
     setForm({
       name: product.name ?? "",
       status: product.status,
+      statusNote: product.statusNote ?? "",
       modelNumber: product.modelNumber ?? "",
       janCode: product.janCode ?? "",
       cost: product.cost?.toString() ?? "",
@@ -267,6 +272,7 @@ export function ProductDetail() {
       supplier: product.supplier ?? "",
       comment: product.comment ?? "",
       memo: product.memo ?? "",
+      note: product.note ?? "",
     });
     setEditing(true);
   }
@@ -280,7 +286,8 @@ export function ProductDetail() {
         method: "PUT",
         body: JSON.stringify({
           name: form.name,
-          status: form.status,
+          // CF は C 列「入荷予定」を送る(状態はサーバーが C 列の値から決める)
+          ...(isCf ? { statusNote: form.statusNote || null } : { status: form.status }),
           modelNumber: form.modelNumber || null,
           janCode: form.janCode || null,
           cost: numOrNull(form.cost),
@@ -290,6 +297,7 @@ export function ProductDetail() {
           supplier: form.supplier || null,
           comment: form.comment || null,
           memo: form.memo || null,
+          note: form.note || null,
         }),
       });
       setEditing(false);
@@ -363,13 +371,27 @@ export function ProductDetail() {
               </div>
               <div>
                 <label>ステータス</label>
-                <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                  {Object.entries(STATUS_LABEL).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                {isCf ? (
+                  // CF は台帳 C 列「入荷予定」の値から選ぶ(一覧に無い文言はそのまま残せるように選択肢に足す)
+                  <select value={form.statusNote} onChange={(e) => setForm({ ...form, statusNote: e.target.value })}>
+                    {CF_ARRIVAL_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                    {form.statusNote && !CF_ARRIVAL_OPTIONS.some((o) => o.value === form.statusNote) && (
+                      <option value={form.statusNote}>{form.statusNote}（台帳の文言）</option>
+                    )}
+                  </select>
+                ) : (
+                  <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                    {Object.entries(STATUS_LABEL).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div>
                 <label>本体型番</label>
@@ -429,6 +451,10 @@ export function ProductDetail() {
               <label>メモ</label>
               <textarea value={form.memo} onChange={(e) => setForm({ ...form, memo: e.target.value })} />
             </div>
+            <div className="field">
+              <label>手書き欄・備考</label>
+              <textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
+            </div>
           </div>
         ) : (
           <table>
@@ -437,7 +463,11 @@ export function ProductDetail() {
                 <td className="muted" style={{ width: 160 }}>商品名</td>
                 <td>{product.name}</td>
                 <td className="muted" style={{ width: 160 }}>ステータス</td>
-                <td>{STATUS_LABEL[product.status] ?? product.status}</td>
+                <td>
+                  {isCf
+                    ? `${cfArrivalLabel(product.statusNote)}（${STATUS_LABEL[product.status] ?? product.status}）`
+                    : STATUS_LABEL[product.status] ?? product.status}
+                </td>
               </tr>
               <tr>
                 <td className="muted">メーカー</td>
@@ -476,9 +506,16 @@ export function ProductDetail() {
                   {product.weightKg ? ` / ${product.weightKg}kg` : ""}
                 </td>
                 <td className="muted">本体カラー</td>
-                <td>{product.bodyColor ?? "-"}</td>
+                <td>
+                  {product.bodyColor ?? "-"}
+                  {(product.colorCode || product.colorCategory) && (
+                    <span className="muted">
+                      {" "}(型番用 {product.colorCode ?? "-"} / カテゴリ {product.colorCategory ?? "-"})
+                    </span>
+                  )}
+                </td>
               </tr>
-              {product.statusNote && (
+              {product.statusNote && !isCf && (
                 <tr>
                   <td className="muted">状態メモ</td>
                   <td colSpan={3}>{product.statusNote}</td>
@@ -494,6 +531,29 @@ export function ProductDetail() {
                 <tr>
                   <td className="muted">メモ</td>
                   <td colSpan={3} style={{ whiteSpace: "pre-wrap" }}>{product.memo}</td>
+                </tr>
+              )}
+              {product.note && (
+                <tr>
+                  <td className="muted">手書き欄・備考</td>
+                  <td colSpan={3} style={{ whiteSpace: "pre-wrap" }}>{product.note}</td>
+                </tr>
+              )}
+              {(product.inputBy || product.workDate || product.newRegDate || product.publishedDate || product.eolDate) && (
+                <tr>
+                  <td className="muted">台帳の作業管理</td>
+                  <td colSpan={3}>
+                    {[
+                      ["入力者", product.inputBy],
+                      ["作業日", product.workDate?.slice(0, 10)],
+                      ["新規登録日", product.newRegDate?.slice(0, 10)],
+                      ["公開日", product.publishedDate?.slice(0, 10)],
+                      ["生産終了", product.eolDate?.slice(0, 10)],
+                    ]
+                      .filter(([, v]) => v)
+                      .map(([k, v]) => `${k} ${v}`)
+                      .join(" / ")}
+                  </td>
                 </tr>
               )}
             </tbody>

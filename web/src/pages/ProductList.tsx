@@ -8,12 +8,20 @@ import {
   Paged,
   Product,
   STATUS_LABEL,
+  CF_ARRIVAL_OPTIONS,
+  cfArrivalLabel,
   yen,
 } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
 import { clearMarks, getMarks, toggleMark } from "../lib/marks";
 import { DateRangeFilter, MultiFilter, RangeFilter, TextFilter, type FilterOption } from "../components/filters";
 import { LoadingArea, useLoading } from "../components/Loading";
+
+// CF の状態の絞り込み(空=通常発送 は "__BLANK__"、一覧以外の文言 は "__OTHER__")
+const CF_ARRIVAL_FILTER: Record<string, string> = {
+  ...Object.fromEntries(CF_ARRIVAL_OPTIONS.map((o) => [o.value === "" ? "__BLANK__" : o.value, o.label])),
+  __OTHER__: "その他（上記以外の文言）",
+};
 
 const statusBadge: Record<string, string> = {
   ACTIVE: "green",
@@ -84,6 +92,18 @@ function productCol(
       return v == null || v === "" ? "-" : String(v);
     },
     ...opts,
+  };
+}
+
+// 台帳の日付列(作業日など。PL)。表示は日付のみ、絞り込みは期間
+function ledgerDateCol(key: "workDate" | "newRegDate" | "publishedDate" | "eolDate", label: string): ColumnDef {
+  return {
+    key,
+    label,
+    group: "台帳管理",
+    scope: "PL",
+    render: (p) => (p[key] ? String(p[key]).slice(0, 10) : "-"),
+    filter: { kind: "daterange", paramFrom: `${key}From`, paramTo: `${key}To` },
   };
 }
 
@@ -158,12 +178,22 @@ const COLUMNS: ColumnDef[] = [
   productCol("bodyColor", "本体カラー", "基本", {
     filter: { kind: "multi", param: "bodyColors", options: { facet: "bodyColor" } },
   }),
+  // PL: 本体カラー=メーカー独自のカラー名(CC列)、型番用カラー=N列、カテゴリ(カラー)=CH列
+  productCol("colorCode", "型番用カラー", "基本", {
+    scope: "PL",
+    filter: { kind: "multi", param: "colorCodes", options: { facet: "colorCode" } },
+  }),
+  productCol("colorCategory", "カテゴリ(カラー)", "基本", {
+    scope: "PL",
+    filter: { kind: "multi", param: "colorCategories", options: { facet: "colorCategory" } },
+  }),
   {
     key: "status",
     label: "状態",
     group: "基本",
     sortKey: "status",
     defaultOn: true,
+    scope: "PL",
     render: (p) => (
       <span className={`badge ${statusBadge[p.status] ?? "gray"}`}>
         {STATUS_LABEL[p.status] ?? p.status}
@@ -171,7 +201,20 @@ const COLUMNS: ColumnDef[] = [
     ),
     filter: { kind: "multi", param: "statuses", options: { static: STATUS_LABEL } },
   },
-  productCol("statusNote", "状態メモ", "基本"),
+  // CF の状態 = 台帳 C 列「入荷予定」の値(要望3)。色は C 列の値から決まる区分(販売中・入荷待ち など)
+  {
+    key: "cfArrival",
+    label: "状態",
+    group: "基本",
+    sortKey: "status",
+    defaultOn: true,
+    scope: "CF",
+    render: (p) => (
+      <span className={`badge ${statusBadge[p.status] ?? "gray"}`}>{cfArrivalLabel(p.statusNote)}</span>
+    ),
+    filter: { kind: "multi", param: "arrivals", options: { static: CF_ARRIVAL_FILTER } },
+  },
+  productCol("statusNote", "状態メモ", "基本", { scope: "PL" }),
   productCol("successorModel", "後継機種", "基本"),
   {
     key: "skuStock",
@@ -256,7 +299,14 @@ const COLUMNS: ColumnDef[] = [
   productCol("sortNo", "並び順", "運用", { className: "num" }),
   productCol("shippingLeadTime", "出荷納期", "運用"),
   productCol("fsShippingPattern", "FS送料パターン", "運用"),
-  productCol("memo", "メモ", "運用"),
+  // メモの絞り込みは手書き欄・備考も対象(空白区切りで複数語)
+  productCol("memo", "メモ", "台帳管理", { filter: { kind: "text", param: "memoQ" } }),
+  productCol("note", "手書き欄・備考", "台帳管理"),
+  productCol("inputBy", "入力者", "台帳管理", { scope: "PL", filter: { kind: "text", param: "inputBy" } }),
+  ledgerDateCol("workDate", "作業日"),
+  ledgerDateCol("newRegDate", "新規登録日"),
+  ledgerDateCol("publishedDate", "公開日"),
+  ledgerDateCol("eolDate", "生産終了日"),
   // ---- 照明属性（PLタブ） ----
   lightingCol("installationType", "取付", {
     defaultOn: true,
@@ -340,7 +390,7 @@ const COLUMNS: ColumnDef[] = [
   fanCol("fanGrade", "グレード"),
 ];
 
-const COLUMN_GROUPS = ["基本", "価格", "寸法・共通", "運用", "照明属性", "ファン属性"];
+const COLUMN_GROUPS = ["基本", "価格", "寸法・共通", "運用", "台帳管理", "照明属性", "ファン属性"];
 
 function columnsForTab(tab: TabKey): ColumnDef[] {
   return COLUMNS.filter((c) => {

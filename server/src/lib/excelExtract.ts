@@ -1,6 +1,7 @@
 // 現行2ブック（ペンダントライト一覧.xlsm / シーリングファン一覧.xlsb）の解析
 // tools/import/extract.py と同じマッピングの TypeScript 移植（Web画面からのインポート用）
 import * as XLSX from "xlsx";
+import { cfStatusFromArrival } from "./cfArrival.js";
 
 // ---------- 抽出結果の型（import側と共有） ----------
 
@@ -75,6 +76,69 @@ function isoDate(v: Cell): string | null {
   return null;
 }
 
+// 台帳の日付列(PL EK〜EO)。日付セルは YYYY-MM-DD、先頭に日付がある文字(例: 2026/6/19★価格改定)はその日付。
+// 日付以外の文字(★・△ など)や日付に付いた文字は text に原文を残す
+// (日付セルは取込環境のタイムゾーンで0時になるため、12時間ずらしてから日付を取る)
+function ledgerDate(v: Cell): { date: string | null; text: string | null } {
+  if (v == null || v === "") return { date: null, text: null };
+  if (v instanceof Date) {
+    if (Number.isNaN(v.getTime())) return { date: null, text: null };
+    return { date: new Date(v.getTime() + 12 * 3600 * 1000).toISOString().slice(0, 10), text: null };
+  }
+  if (typeof v === "number") {
+    // 日付の書式が付いていないシリアル値(1900年起点。1955〜2119年の範囲だけ日付とみなす)
+    if (v >= 20000 && v < 80000 && Number.isInteger(v)) {
+      return { date: new Date(Date.UTC(1899, 11, 30) + v * 86400000).toISOString().slice(0, 10), text: null };
+    }
+    return { date: null, text: String(v) };
+  }
+  const t = String(v).trim();
+  if (!t) return { date: null, text: null };
+  const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(t);
+  const date = m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : null;
+  return { date, text: date && t.length === m![0].length ? null : t };
+}
+
+// ---------- 列の並びの検査 ----------
+// 台帳に列が追加・移動されると、取込は列番号で読むため別の列の値が入ってしまう(業務確認 No.17)。
+// 取込で使う主な列の見出しに決まった語が含まれるかを確かめ、違えば取り込まずに止める。
+// 見出しは全角・半角を揃え(NFKC)、空白・改行を除いて比べる
+type HeaderAnchor = [col: number, keyword: string];
+const PL_HEADER_ANCHORS: Record<string, HeaderAnchor[]> = {
+  ペンダントライト一覧: [
+    [0, "投入フラグ"], [4, "販売終了"], [7, "メーカID"], [13, "カラー"], [15, "製品識別"], [16, "fazoo管理型番親"],
+    [18, "fazoo管理型番(ユニーク)"], [24, "メーカー型番"], [26, "仕入れ値"], [29, "販売価格"], [50, "照明幅"],
+    [76, "電球色"], [80, "メーカーカラー"], [82, "代表的なイメージ"], [85, "カテゴリ(カラー)"], [91, "JANコード"],
+    [99, "メイン画像"], [128, "延長保証"], [131, "商品画像フォルダ"], [135, "手書き欄"], [140, "作業日"],
+    [141, "入力者"], [142, "新規登録日"], [143, "公開日"], [144, "生産終了"], [146, "備考"],
+  ],
+  その他別管理一覧FS: [
+    [0, "投入フラグ"], [4, "販売終了"], [13, "カラー"], [16, "fazoo管理型番親"], [18, "fazoo管理型番(ユニーク"],
+    [24, "メーカー型番"], [99, "メイン画像"], [131, "商品画像フォルダ"], [135, "手書き欄"], [137, "作業日"],
+    [138, "入力者"], [139, "新規登録日"], [140, "公開日"], [141, "生産終了"], [145, "備考"],
+  ],
+};
+const CF_HEADER_ANCHORS: HeaderAnchor[] = [
+  [2, "入荷予定"], [5, "作業メモ欄"], [6, "入荷待ち文言"], [9, "識別番号"], [15, "ID商品管理"], [16, "メーカー"],
+  [18, "商品概要"], [20, "組み合わせ型番"], [32, "幅"], [36, "重量"], [66, "カラー種別"], [67, "本体カラー"],
+  [80, "保障期間"], [86, "サブ紹介文"], [98, "通常出荷納期"], [103, "備考"], [112, "画像データ1"],
+  [116, "FS用動画HTML"], [143, "事例写真リンク"],
+];
+const normHeader = (v: Cell) => (v == null ? "" : String(v)).normalize("NFKC").replace(/\s+/g, "");
+function checkHeaders(rows: Row[], sheetName: string, headerRow: number, anchors: HeaderAnchor[]) {
+  const header = rows[headerRow] ?? [];
+  const bad = anchors.filter(([col, kw]) => !normHeader(header[col]).includes(kw.normalize("NFKC")));
+  if (bad.length === 0) return;
+  const lines = bad
+    .slice(0, 5)
+    .map(([col, kw]) => `${XLSX.utils.encode_col(col)}列は「${kw}」の列のはずが「${normHeader(header[col]) || "空"}」になっています`);
+  throw new Error(
+    `「${sheetName}」シートの列の並びが取込の想定と違うため、取り込みを止めました(列の追加・移動があった可能性があります。開発側で取込位置の修正が必要です)\n` +
+      lines.join("\n") +
+      (bad.length > 5 ? `\nほか ${bad.length - 5} 列` : "")
+  );
+}
+
 function sheetRows(wb: XLSX.WorkBook, name: string): Row[] {
   const ws = wb.Sheets[name];
   if (!ws) throw new Error(`シート「${name}」が見つかりません`);
@@ -119,6 +183,23 @@ function specCells(row: Row, cols: number[]): Record<string, string | number | b
 const PL_SHEET = "ペンダントライト一覧";
 // 同じ列構成の別管理シート(オプション・ライティングレール部材等)。FS出力は同じマクロで行う
 const PL_OTHER_SHEET = "その他別管理一覧FS";
+// シートで位置が違う列(0始まり)。その他別管理一覧FS は作業管理列が3列左にあり、カテゴリ(カラー)列が無い
+const PL_SHEET_COLS: Record<string, { memo: number; note: number; inputBy: number; colorCategory: number | null; dates: Record<"workDate" | "newRegDate" | "publishedDate" | "eolDate", number> }> = {
+  ペンダントライト一覧: {
+    memo: 146, // EQ 備考
+    note: 135, // EF 手書き欄
+    inputBy: 141, // EL 入力者
+    colorCategory: 85, // CH カテゴリ（カラー）
+    dates: { workDate: 140, newRegDate: 142, publishedDate: 143, eolDate: 144 }, // EK 作業日 / EM 新規登録日 / EN 公開日 / EO 生産終了
+  },
+  その他別管理一覧FS: {
+    memo: 145, // EP 備考
+    note: 135, // EF 手書き欄
+    inputBy: 138, // EI 入力者
+    colorCategory: null, // CH は「カテゴリ（タイプ別）1」
+    dates: { workDate: 137, newRegDate: 139, publishedDate: 140, eolDate: 141 }, // EH / EJ / EK / EL
+  },
+};
 
 const PL_IMAGE_COLS: Array<[number, string, number]> = [
   [99, "MAIN", 2],
@@ -151,6 +232,7 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
   const rowPos = new Map<Row, number>();
   for (const sheetName of sheets) {
     const rows = sheetRows(wb, sheetName);
+    checkHeaders(rows, sheetName, 2, PL_HEADER_ANCHORS[sheetName] ?? []);
     sheetModes.set(sheetName, s(rows[0]?.[0]));
     let lastParentCode: string | null = null;
     for (let ri = 3; ri < rows.length; ri++) {
@@ -275,6 +357,19 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
       if (s(p[col])) setComponents.push({ componentModel: s(p[col]), role: "PRODUCT", qty: 1 });
     }
 
+    // 作業管理列(本シート EK〜EO)。入力者以外は日付
+    const cols = PL_SHEET_COLS[g.sheet] ?? PL_SHEET_COLS[PL_SHEET];
+    const ledgerDates = (() => {
+      const values: Record<string, string | null> = { inputBy: s(p[cols.inputBy]) };
+      const texts: Record<string, string> = {};
+      for (const [key, col] of Object.entries(cols.dates)) {
+        const d = ledgerDate(p[col]);
+        values[key] = d.date;
+        if (d.text) texts[key] = d.text;
+      }
+      return { values, texts: Object.keys(texts).length > 0 ? texts : undefined };
+    })();
+
     products.push({
       // 商品グループの各行(シート順)。楽天 GAS は1行=楽天の1商品として読む
       ledgerRows: [...allRows]
@@ -316,14 +411,19 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
       weightKg: numFloat(p[53]),
       totalHeightMinMm: numInt(p[54]),
       totalHeightMaxMm: numInt(p[55]),
-      bodyColor: rawS(p[80]) ?? s(p[13]), // メイン色(生値。FS独自コメント(6)のカラー行に末尾スペースも出る)
+      bodyColor: rawS(p[80]), // メーカー独自のカラー名(CC列。生値。FS独自コメント(6)のカラー行に末尾スペースも出る)
+      colorCode: s(p[13]), // 型番用カラー(N列)
+      colorCategory: cols.colorCategory == null ? null : s(p[cols.colorCategory]), // カテゴリ(カラー)(CH列)
       comment: rawS(p[92]),
       detail: s(p[93]),
       descriptions: descriptions.length > 0 ? descriptions : null,
       isNew: flag(p[1]),
       isRecommended: flag(p[2]),
-      memo: s(p[146]) ?? s(p[135]),
+      memo: s(p[cols.memo]), // 備考(本シート EQ列 / その他 EP列)
+      note: s(p[cols.note]), // 手書き欄(EF列。キーワード)
+      ...ledgerDates.values,
       extra: {
+        ledgerDateTexts: ledgerDates.texts, // 作業日等の列で日付にならなかった原文(★・△・文字付きの日付)
         yahooRakutenPublished: s(p[136]),
         catalog: s(p[148]),
         shopserveModel: s(p[134]),
@@ -429,19 +529,15 @@ const CF_IMAGE_COLS: Array<[number, string, number]> = [
   [142, "ORIGINAL", 1],
 ];
 
+// 状態は C 列「入荷予定」の値だけで決める(画面での保存と同じ規則。lib/cfArrival.ts)。
+// J 列の識別番号(identNo)は状態には使わない(C 列が空なら販売中=通常発送)
 function cfStatus(row: Row): string {
-  const st = s(row[2]) ?? ""; // 入荷予定(生産ステータス)
-  const ident = numInt(row[9]); // 1:予約 2:セール 3:入荷予定
-  if (st.includes("生産終了") || st.includes("販売終了") || st.includes("廃番")) {
-    return "DISCONTINUED";
-  }
-  if (ident === 1) return "RESERVE";
-  if (ident === 3 || (st.includes("入荷") && !st.includes("即日"))) return "BACKORDER";
-  return "ACTIVE";
+  return cfStatusFromArrival(s(row[2]));
 }
 
 export function extractCf(wb: XLSX.WorkBook): ExtractResult {
   const rows = sheetRows(wb, CF_SHEET);
+  checkHeaders(rows, CF_SHEET, 0, CF_HEADER_ANCHORS);
   const makers = new Map<string, MakerJson>();
   const products: ProductJson[] = [];
 
@@ -598,7 +694,8 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
       fsShippingPattern: s(row[97]),
       relatedProducts: s(row[92]),
       exampleUrl: s(row[143]),
-      memo: s(row[5]) ?? s(row[103]),
+      memo: s(row[5]), // 作業メモ欄(F列)
+      note: s(row[103]), // 備考(CZ列)
       extra: {
         priority: s(row[1]),
         amazonDeleteFlag: s(row[4]),

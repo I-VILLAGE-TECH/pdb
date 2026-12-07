@@ -7,6 +7,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { contentTypeFor, removeFile, saveFile } from "../lib/storage.js";
 import { withImageUrls } from "../lib/imageAssets.js";
+import { ledgerFilterShape, ledgerFilterWhere } from "../lib/ledgerFilters.js";
+import { CF_ARRIVAL_VALUES, cfArrivalLabel, cfStatusFromArrival } from "../lib/cfArrival.js";
 
 export const productsRouter = Router();
 
@@ -38,6 +40,11 @@ const listQuery = z.object({
   makerIds: z.array(z.number().int()).optional(),
   suppliers: z.array(z.string()).optional(),
   bodyColors: z.array(z.string()).optional(),
+  colorCodes: z.array(z.string()).optional(), // 型番用カラー(PL)
+  colorCategories: z.array(z.string()).optional(), // カテゴリ(カラー)(PL)
+  // CF の状態(C列 入荷予定)。"__BLANK__" は空(通常発送)、"__OTHER__" は CF_ARRIVAL_VALUES 以外の文言
+  arrivals: z.array(z.string()).optional(),
+  ...ledgerFilterShape, // メモ・入力者・作業日などの台帳の作業管理列
   installationTypes: z.array(z.string()).optional(),
   bulbColors: z.array(z.string()).optional(),
   bulbBases: z.array(z.string()).optional(),
@@ -85,6 +92,23 @@ const exportFilter = listQuery.extend({
   productCodes: z.array(z.string().min(1)).max(20000).optional(),
 });
 
+const ARRIVAL_BLANK = "__BLANK__";
+const ARRIVAL_OTHER = "__OTHER__";
+
+// CF の状態(C列)の絞り込み。空は null と "" の両方
+function arrivalWhere(arrivals: string[] | undefined): Prisma.ProductWhereInput[] {
+  if (!arrivals) return [];
+  const known = CF_ARRIVAL_VALUES.filter((v) => v !== "") as string[];
+  const or: Prisma.ProductWhereInput[] = [];
+  const picked = arrivals.filter((a) => a !== ARRIVAL_BLANK && a !== ARRIVAL_OTHER);
+  if (picked.length > 0) or.push({ statusNote: { in: picked } });
+  if (arrivals.includes(ARRIVAL_BLANK)) or.push({ statusNote: null }, { statusNote: "" });
+  if (arrivals.includes(ARRIVAL_OTHER)) {
+    or.push({ AND: [{ statusNote: { not: null } }, { statusNote: { notIn: ["", ...known] } }] });
+  }
+  return [{ OR: or }];
+}
+
 function buildListWhere(q: z.infer<typeof exportFilter>): Prisma.ProductWhereInput {
   // 照明系拡張・ファン系拡張のカラム絞り込みは1:1リレーションにまとめる
   const lightingWhere: Prisma.ProductLightingAttrsWhereInput = {
@@ -124,6 +148,9 @@ function buildListWhere(q: z.infer<typeof exportFilter>): Prisma.ProductWhereInp
     ...(q.makerIds && { makerId: { in: q.makerIds } }),
     ...(q.suppliers && { supplier: { in: q.suppliers } }),
     ...(q.bodyColors && { bodyColor: { in: q.bodyColors } }),
+    ...(q.colorCodes && { colorCode: { in: q.colorCodes } }),
+    ...(q.colorCategories && { colorCategory: { in: q.colorCategories } }),
+    AND: [...ledgerFilterWhere(q), ...arrivalWhere(q.arrivals)],
     ...(Object.keys(lightingWhere).length > 0 && { lightingAttrs: lightingWhere }),
     ...(Object.keys(fanWhere).length > 0 && { fanAttrs: fanWhere }),
     ...(priceRange && { totalPrice: priceRange }),
@@ -232,7 +259,8 @@ async function handleExport(req: Request, res: Response, next: NextFunction) {
         p.maker?.nameJp ?? "",
         p.modelNumber ?? "",
         p.janCode ?? "",
-        STATUS_JA[p.status] ?? p.status,
+        // CF は C 列「入荷予定」の値(画面の状態と同じ)
+        p.category === "CEILING_FAN" ? cfArrivalLabel(p.statusNote) : STATUS_JA[p.status] ?? p.status,
         p.cost ?? "",
         p.listPriceExTax ?? "",
         p.sellingPrice ?? "",
@@ -267,6 +295,8 @@ productsRouter.post("/export", handleExport);
 const facetFields = z.enum([
   "supplier",
   "bodyColor",
+  "colorCode",
+  "colorCategory",
   "installationType",
   "bulbColor",
   "bulbBase",
@@ -293,7 +323,7 @@ productsRouter.get("/facets", async (req, res, next) => {
     };
 
     let values: unknown[] = [];
-    if (field === "supplier" || field === "bodyColor") {
+    if (field === "supplier" || field === "bodyColor" || field === "colorCode" || field === "colorCategory") {
       const rows = await prisma.product.findMany({
         where: productWhere,
         distinct: [field],
@@ -462,6 +492,8 @@ const productBody = z.object({
   countryOfOrigin: z.string().nullish(),
   goodDesignYear: z.number().int().nullish(),
   bodyColor: z.string().nullish(),
+  colorCode: z.string().nullish(),
+  colorCategory: z.string().nullish(),
   // 文章
   comment: z.string().nullish(),
   detail: z.string().nullish(),
@@ -475,10 +507,25 @@ const productBody = z.object({
   relatedProducts: z.string().nullish(),
   exampleUrl: z.string().nullish(),
   memo: z.string().nullish(),
+  note: z.string().nullish(),
+  inputBy: z.string().nullish(),
   // 種別拡張属性（ネスト）
   lightingAttrs: lightingAttrsBody.optional(),
   fanAttrs: fanAttrsBody.optional(),
 });
+
+// CF の状態(status)は C 列「入荷予定」(statusNote)から決める(要望3)。画面から送られた status は使わない。
+// 更新で statusNote を送らないときは status も変えない(状態は C 列の値に合わせたまま)
+function withCfStatus<T extends { status?: string; statusNote?: string | null }>(
+  fields: T,
+  category: string | undefined,
+  isCreate: boolean
+): T {
+  if (category !== "CEILING_FAN") return fields;
+  const { status: _ignored, ...rest } = fields;
+  if (fields.statusNote === undefined && !isCreate) return rest as T;
+  return { ...rest, status: cfStatusFromArrival(fields.statusNote) } as T;
+}
 
 // 一括保存（スプレッドシートUI用）: id ありは更新、id なしは新規作成
 // 行ごとに結果を返す（1行の失敗で全体を止めない）
@@ -500,8 +547,12 @@ productsRouter.post("/bulk", async (req, res, next) => {
     const results: Array<{ id?: number; productCode?: string; ok: boolean; error?: string }> = [];
     for (const row of rows) {
       // シート編集はフラットな商品列のみ扱う（拡張属性・発売日はここでは対象外）
-      const { id, lightingAttrs: _l, fanAttrs: _f, releaseDate: _r, ...fields } = row;
+      const { id, lightingAttrs: _l, fanAttrs: _f, releaseDate: _r, ...input } = row;
       try {
+        const category =
+          input.category ??
+          (id != null ? (await prisma.product.findUnique({ where: { id }, select: { category: true } }))?.category : undefined);
+        const fields = withCfStatus(input, category, id == null);
         if (id != null) {
           const updated = await prisma.product.update({ where: { id }, data: fields });
           results.push({ id, productCode: updated.productCode, ok: true });
@@ -540,7 +591,8 @@ productsRouter.post("/bulk", async (req, res, next) => {
 // 新規作成（variation_no=1 の代表SKUを自動作成。種別拡張属性もネストで受ける）
 productsRouter.post("/", async (req, res, next) => {
   try {
-    const { lightingAttrs, fanAttrs, releaseDate, ...body } = productBody.parse(req.body);
+    const { lightingAttrs, fanAttrs, releaseDate, ...input } = productBody.parse(req.body);
+    const body = withCfStatus(input, input.category, true);
     const product = await prisma.product.create({
       data: {
         ...body,
@@ -568,9 +620,11 @@ productsRouter.post("/", async (req, res, next) => {
 productsRouter.put("/:id", async (req, res, next) => {
   try {
     const id = Number(req.params.id);
-    const { lightingAttrs, fanAttrs, releaseDate, ...body } = productBody
+    const { lightingAttrs, fanAttrs, releaseDate, ...input } = productBody
       .partial()
       .parse(req.body);
+    const current = await prisma.product.findUniqueOrThrow({ where: { id }, select: { category: true } });
+    const body = withCfStatus(input, input.category ?? current.category, false);
     const product = await prisma.product.update({
       where: { id },
       data: {

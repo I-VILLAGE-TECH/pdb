@@ -177,7 +177,7 @@ export function plSpecHtml(p: PlSpecSource): HtmlFile | null {
     "</head>",
     "<body>",
     "<!-- Google Tag Manager (noscript) -->",
-    '<noscript><iframe src="https://www.googletagmanager.com/ns.html?GTM-P5SDC6LM"',
+    '<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-P5SDC6LM"',
     'height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>',
     "<!-- End Google Tag Manager (noscript) -->",
     '<div class="fs-l-page">',

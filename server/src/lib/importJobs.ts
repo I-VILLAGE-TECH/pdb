@@ -146,7 +146,10 @@ function masterValuesOf(p: ProductJson): Array<[string, unknown]> {
   return [
     ["supplier", p.supplier],
     ["warranty", p.warranty],
-    ["body_color", p.bodyColor],
+    // PL のメーカー独自のカラー名(本体カラー)はマスタ登録不要。PL は型番用カラー・カテゴリ(カラー)を確認する
+    ["body_color", isPlBookCode(p.productCode) ? null : p.bodyColor],
+    ["color_code", p.colorCode],
+    ["color_category", p.colorCategory],
     ["installation_type", l.installationType],
     ["bulb_base", l.bulbBase],
     ["bulb_color", l.bulbColor],
@@ -196,6 +199,18 @@ export async function withPendingReview(jobs: ImportJob[]): Promise<ImportJob[]>
         }
       : j
   );
+}
+
+// 台帳の日付列(YYYY-MM-DD。PLのみ)を Date 列の値にする。キーが無い(CFの取込)ときは触らない
+const LEDGER_DATE_KEYS = ["workDate", "newRegDate", "publishedDate", "eolDate"] as const;
+function ledgerDateFields(p: Record<string, unknown>): Record<string, Date | null> {
+  const out: Record<string, Date | null> = {};
+  for (const k of LEDGER_DATE_KEYS) {
+    if (!(k in p)) continue;
+    const v = p[k];
+    out[k] = typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : null;
+  }
+  return out;
 }
 
 function clean(obj: Record<string, unknown>): Record<string, unknown> {
@@ -253,6 +268,7 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
         ...productFields,
         makerId: makerCode ? (makerMap.get(makerCode as string) ?? null) : null,
         releaseDate: p.releaseDate ? new Date(p.releaseDate as string) : null,
+        ...ledgerDateFields(p),
         deletedAt: null, // 再登場した商品は論理削除を解除
       }) as unknown as Prisma.ProductUncheckedCreateInput;
 

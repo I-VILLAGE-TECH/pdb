@@ -81,7 +81,11 @@ app.use(
     const message = err instanceof Error ? err.message : "internal error";
     // ルート側で付けた status(400 入力不正 / 409 実行中 等)があればそれを返す
     const status = (err as { status?: unknown } | null)?.status;
-    res.status(typeof status === "number" && status >= 400 && status < 600 ? status : 500).json({ error: message });
+    // データ不備の一覧(ExportDataError の errors)があれば一緒に返す(画面に一覧表示する)
+    const errors = (err as { errors?: unknown } | null)?.errors;
+    res
+      .status(typeof status === "number" && status >= 400 && status < 600 ? status : 500)
+      .json({ error: message, ...(Array.isArray(errors) && { errors: errors.slice(0, 200) }) });
   }
 );
 

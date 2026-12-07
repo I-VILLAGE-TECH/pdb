@@ -92,9 +92,18 @@ export type Product = {
   weightKg: string | null;
   warranty: string | null;
   bodyColor: string | null;
+  colorCode: string | null; // 型番用カラー(PL)
+  colorCategory: string | null; // カテゴリ(カラー)(PL)
   comment: string | null;
   detail: string | null;
   memo: string | null;
+  note: string | null; // 手書き欄(PL) / 備考(CF)
+  // 台帳の作業管理列(PL)。日付は ISO 文字列
+  inputBy: string | null;
+  workDate: string | null;
+  newRegDate: string | null;
+  publishedDate: string | null;
+  eolDate: string | null;
   isNew: boolean;
   isRecommended: boolean;
   isSameDayShipping: boolean;
@@ -162,6 +171,24 @@ export const STATUS_LABEL: Record<string, string> = {
   BACKORDER: "入荷待ち",
   RESERVE: "予約",
 };
+
+// CF(シーリングファン)の状態 = 台帳 C 列「入荷予定」の値(要望3・要望1)。
+// 販売中: 空(通常発送)・即日発送・即日OFF / 入荷待ち: 在庫切れ・即日切れ / 予約販売 / 生産終了。
+// 保存するとサーバーが C 列の値から状態(status)を決める(server/src/lib/cfArrival.ts)
+export const CF_ARRIVAL_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "", label: "通常発送（空）" },
+  { value: "即日発送", label: "即日発送" },
+  { value: "在庫切れ", label: "在庫切れ（通常発送の入荷待ち）" },
+  { value: "即日切れ", label: "即日切れ（即日発送の入荷待ち）" },
+  { value: "即日OFF", label: "即日OFF（即日発送をやめる）" },
+  { value: "予約販売", label: "予約販売" },
+  { value: "生産終了", label: "生産終了" },
+];
+
+export function cfArrivalLabel(note: string | null | undefined): string {
+  const st = (note ?? "").trim();
+  return st === "" ? "通常発送" : st;
+}
 
 export const KIND_LABEL: Record<string, string> = {
   SINGLE: "単品",

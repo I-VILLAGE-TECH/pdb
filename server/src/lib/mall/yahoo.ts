@@ -3,8 +3,30 @@
 //   商品本体の各列は lib/mall/yahooCf.ts
 // - PL は現行では Excel マクロではなく Yahoo(PL)スプレッドシート(GAS)で出力している(2026-10-27 業務確認)。
 //   GAS の移植は lib/yahoo/(Excel マクロ基準の PL 在庫・削除・価格は 2026-10-28 に削除)
-import type { MallFileFormat, MallFileSpec, MallSetSpec } from "../mallCsv.js";
-import { yahooCfAddRow, yahooCfIsAddTarget, yahooCfIsDeleteTarget, yahooCfQuantityRows, YAHOO_CF_ADD_HEADER } from "./yahooCf.js";
+import { ExportDataError, type MallFileFormat, type MallFileSpec, type MallSetSpec, type ProductFull } from "../mallCsv.js";
+import {
+  yahooCfAddRow,
+  yahooCfDataErrors,
+  yahooCfIsAddTarget,
+  yahooCfIsDeleteTarget,
+  yahooCfQuantityRows,
+  YAHOO_CF_ADD_HEADER,
+} from "./yahooCf.js";
+
+// 商品データ: 現行マクロが止まるデータ不備が1件でもあれば出力せず、一覧を返す(業務確認 No.40)
+function yahooCfAddRows(products: ProductFull[]): string[][] {
+  const rows: string[][] = [];
+  const errors: string[] = [];
+  for (const p of products.filter(yahooCfIsAddTarget)) {
+    const row = yahooCfAddRow(p);
+    for (const e of yahooCfDataErrors(p, row)) errors.push(`${p.productCode}: ${e}`);
+    rows.push(row);
+  }
+  if (errors.length > 0) {
+    throw new ExportDataError(`データ不備が ${errors.length} 件あるため、Yahoo(CF)の商品データを出力しませんでした。台帳を直して取り込み直してください`, errors);
+  }
+  return rows;
+}
 
 // 現行は Excel の「CSV(カンマ区切り)」保存: cp932・CRLF・必要時のみ "" で囲む
 const EXCEL_CSV: MallFileFormat = { delimiter: ",", quote: "auto", charset: "SHIFT_JIS", extension: "csv" };
@@ -22,7 +44,7 @@ export const YAHOO_FILE_SPECS: MallFileSpec[] = [
     format: EXCEL_CSV,
     fileName: (stamp) => `data_add${stamp}`,
     header: YAHOO_CF_ADD_HEADER,
-    generate: (products) => products.filter(yahooCfIsAddTarget).map(yahooCfAddRow),
+    generate: yahooCfAddRows,
   },
   {
     channel: "yahoo",
