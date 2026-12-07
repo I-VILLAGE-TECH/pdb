@@ -328,13 +328,17 @@ CF_IMAGE_COLS = (
 
 
 def cf_status(row):
-    st = s(row[2]) or ""  # 入荷予定(生産ステータス)
-    ident = num_int(row[9])  # 1:予約 2:セール 3:入荷予定
+    # 状態は C 列「入荷予定」の値だけで決める(server/src/lib/cfArrival.ts と同じ規則)
+    st = (s(row[2]) or "").strip()  # 入荷予定(生産ステータス)
+    if st in ("", "即日発送", "即日OFF"):
+        return "ACTIVE"
+    if st in ("在庫切れ", "即日切れ"):
+        return "BACKORDER"
+    if st == "予約販売":
+        return "RESERVE"
     if "生産終了" in st or "販売終了" in st or "廃番" in st:
         return "DISCONTINUED"
-    if ident == 1:
-        return "RESERVE"
-    if ident == 3 or "入荷" in st and "即日" not in st:
+    if "入荷" in st and "即日" not in st:
         return "BACKORDER"
     return "ACTIVE"
 

@@ -1,6 +1,7 @@
 // 現行2ブック（ペンダントライト一覧.xlsm / シーリングファン一覧.xlsb）の解析
 // tools/import/extract.py と同じマッピングの TypeScript 移植（Web画面からのインポート用）
 import * as XLSX from "xlsx";
+import { cfStatusFromArrival } from "./cfArrival.js";
 
 // ---------- 抽出結果の型（import側と共有） ----------
 
@@ -528,15 +529,10 @@ const CF_IMAGE_COLS: Array<[number, string, number]> = [
   [142, "ORIGINAL", 1],
 ];
 
+// 状態は C 列「入荷予定」の値だけで決める(画面での保存と同じ規則。lib/cfArrival.ts)。
+// J 列の識別番号(identNo)は状態には使わない(C 列が空なら販売中=通常発送)
 function cfStatus(row: Row): string {
-  const st = s(row[2]) ?? ""; // 入荷予定(生産ステータス)
-  const ident = numInt(row[9]); // 1:予約 2:セール 3:入荷予定
-  if (st.includes("生産終了") || st.includes("販売終了") || st.includes("廃番")) {
-    return "DISCONTINUED";
-  }
-  if (ident === 1) return "RESERVE";
-  if (ident === 3 || (st.includes("入荷") && !st.includes("即日"))) return "BACKORDER";
-  return "ACTIVE";
+  return cfStatusFromArrival(s(row[2]));
 }
 
 export function extractCf(wb: XLSX.WorkBook): ExtractResult {

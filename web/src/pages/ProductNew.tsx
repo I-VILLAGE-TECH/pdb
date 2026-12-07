@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, CATEGORY_LABEL, KIND_LABEL, Maker, STATUS_LABEL } from "../lib/api";
+import { api, CATEGORY_LABEL, CF_ARRIVAL_OPTIONS, KIND_LABEL, Maker, STATUS_LABEL } from "../lib/api";
 
 // フィールド定義（type: text/number/date/checkbox/textarea、master: 入力候補のマスタ種別）
 type Field = {
@@ -361,16 +361,30 @@ export function ProductNew() {
             </div>
             <div>
               <label>ステータス</label>
-              <select
-                value={head.status}
-                onChange={(e) => setHead({ ...head, status: e.target.value })}
-              >
-                {Object.entries(STATUS_LABEL).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
+              {isFan ? (
+                // CF は台帳 C 列「入荷予定」の値から選ぶ(状態はサーバーが C 列の値から決める)
+                <select
+                  value={String(form.statusNote ?? "")}
+                  onChange={(e) => setForm({ ...form, statusNote: e.target.value })}
+                >
+                  {CF_ARRIVAL_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  value={head.status}
+                  onChange={(e) => setHead({ ...head, status: e.target.value })}
+                >
+                  {Object.entries(STATUS_LABEL).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
         </div>
@@ -379,7 +393,10 @@ export function ProductNew() {
           <div className="panel" key={section.title}>
             <h3 style={{ marginTop: 0 }}>{section.title}</h3>
             <div className="form-grid">
-              {section.fields.map((f) => renderField(f, form, setForm))}
+              {section.fields
+                // CF の状態メモ(C 列)は上の「ステータス」で選ぶ
+                .filter((f) => !(isFan && f.key === "statusNote"))
+                .map((f) => renderField(f, form, setForm))}
             </div>
           </div>
         ))}

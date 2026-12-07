@@ -6,6 +6,7 @@ import {
   api,
   CATEGORY_LABEL,
   STATUS_LABEL,
+  cfArrivalLabel,
   type Maker,
   type Paged,
   type Product,
@@ -18,6 +19,7 @@ type SheetRow = {
   productCode: string;
   category: string;
   status: string;
+  statusNote: string; // 表示のみ(CF の状態 = 台帳 C 列)
   name: string;
   modelNumber: string;
   janCode: string;
@@ -40,6 +42,7 @@ function toRow(p: Product): SheetRow {
     productCode: p.productCode,
     category: p.category,
     status: p.status,
+    statusNote: p.statusNote ?? "",
     name: p.name ?? "",
     modelNumber: p.modelNumber ?? "",
     janCode: p.janCode ?? "",
@@ -158,7 +161,11 @@ export function ProductSheet() {
         name: "状態",
         width: 110,
         renderEditCell: selectEditor(STATUS_LABEL),
-        renderCell: ({ row }) => STATUS_LABEL[row.status] ?? row.status,
+        // CF の状態は台帳 C 列「入荷予定」の値。シートでは表示のみ(変更は商品詳細で C 列の値を選ぶ)
+        renderCell: ({ row }) =>
+          row.category === "CEILING_FAN" ? cfArrivalLabel(row.statusNote) : STATUS_LABEL[row.status] ?? row.status,
+        editable: (row) => row.category !== "CEILING_FAN",
+        cellClass: (row) => (row.category === "CEILING_FAN" ? "cell-readonly" : undefined),
       },
       text("name", "商品名", 260),
       text("modelNumber", "本体型番", 140),
@@ -199,6 +206,7 @@ export function ProductSheet() {
       productCode: "",
       category,
       status: "ACTIVE",
+      statusNote: "",
       name: "",
       modelNumber: "",
       janCode: "",

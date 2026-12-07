@@ -8,12 +8,20 @@ import {
   Paged,
   Product,
   STATUS_LABEL,
+  CF_ARRIVAL_OPTIONS,
+  cfArrivalLabel,
   yen,
 } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
 import { clearMarks, getMarks, toggleMark } from "../lib/marks";
 import { DateRangeFilter, MultiFilter, RangeFilter, TextFilter, type FilterOption } from "../components/filters";
 import { LoadingArea, useLoading } from "../components/Loading";
+
+// CF の状態の絞り込み(空=通常発送 は "__BLANK__"、一覧以外の文言 は "__OTHER__")
+const CF_ARRIVAL_FILTER: Record<string, string> = {
+  ...Object.fromEntries(CF_ARRIVAL_OPTIONS.map((o) => [o.value === "" ? "__BLANK__" : o.value, o.label])),
+  __OTHER__: "その他（上記以外の文言）",
+};
 
 const statusBadge: Record<string, string> = {
   ACTIVE: "green",
@@ -185,6 +193,7 @@ const COLUMNS: ColumnDef[] = [
     group: "基本",
     sortKey: "status",
     defaultOn: true,
+    scope: "PL",
     render: (p) => (
       <span className={`badge ${statusBadge[p.status] ?? "gray"}`}>
         {STATUS_LABEL[p.status] ?? p.status}
@@ -192,7 +201,20 @@ const COLUMNS: ColumnDef[] = [
     ),
     filter: { kind: "multi", param: "statuses", options: { static: STATUS_LABEL } },
   },
-  productCol("statusNote", "状態メモ", "基本"),
+  // CF の状態 = 台帳 C 列「入荷予定」の値(要望3)。色は C 列の値から決まる区分(販売中・入荷待ち など)
+  {
+    key: "cfArrival",
+    label: "状態",
+    group: "基本",
+    sortKey: "status",
+    defaultOn: true,
+    scope: "CF",
+    render: (p) => (
+      <span className={`badge ${statusBadge[p.status] ?? "gray"}`}>{cfArrivalLabel(p.statusNote)}</span>
+    ),
+    filter: { kind: "multi", param: "arrivals", options: { static: CF_ARRIVAL_FILTER } },
+  },
+  productCol("statusNote", "状態メモ", "基本", { scope: "PL" }),
   productCol("successorModel", "後継機種", "基本"),
   {
     key: "skuStock",
