@@ -451,13 +451,14 @@ export function cfComment14(p: ProductFull, _modelConcat?: string): string {
   // ファズーの5つの安心
   const li = (cls: string, file: string, alt: string) =>
     `  <li${cls ? ` class="${cls}"` : ""}><img class="lazyload" src="${LAZY_SRC}" data-src="https://www.fazoo.biz/cf_img/products_detail/${file}" alt="${alt}" width="144" height="116"></li>\r\n`;
-  // ダクトレール取付(推定): 90日返金・3年保証とも対象外の表示
-  if (isImport || cfIsSingleOption(p) || installIndex(p) === 6) {
+  // 海外ファン・単品商品、または延長保証(保障期間に iv)が無く90日返金もなし → 90日返金・3年保証とも対象外の表示
+  const noMoneyBack = exs(p, "moneyBack90") === "なし";
+  if (isImport || cfIsSingleOption(p) || (!(p.warranty ?? "").includes("iv") && noMoneyBack)) {
     body += `<div id="fazoo_reliefs_block01" class="free_block01 reliefs_block03">\r\n`;
     body += `<h3><span>ファズーの<em>５つ</em>の<em>安心</em></span></h3>\r\n<div id="fazoo_reliefs_inner">\r\n<ul class="clearfix">\r\n`;
     body += li("reliefs_no", "reliefs01_no.png", "購入後90日間返金保証");
     body += li("reliefs_no", "reliefs02_no.png", "無料3年保証");
-  } else if (exs(p, "moneyBack90") === "なし") {
+  } else if (noMoneyBack) {
     body += `<div id="fazoo_reliefs_block01" class="free_block01 reliefs_block02">\r\n`;
     body += `<h3><span>ファズーの<em>５つ</em>の<em>安心</em></span></h3>\r\n<div id="fazoo_reliefs_inner">\r\n<ul class="clearfix">\r\n`;
     body += li("reliefs_no", "reliefs01_no.png", "購入後90日間返金保証");
@@ -625,8 +626,8 @@ export function cfComment14(p: ProductFull, _modelConcat?: string): string {
         `    <p class="inst_call"><span><a href="tel:0466-47-9490" onclick="gtag('event', 'sp_tap', {'event_category': 'tel','event_label': 'contact'});">0466-47-9490</a></span></p>\r\n` +
         `    <p class="f_size90">月～金 9時～18時（土日祝除く）</p>\r\n` +
         `  </div>\r\n</div>\r\n</div><!--//installation_inner-->\r\n</div><!--//installation_block01-->\r\n\r\n`;
-    } else if (installIndex(p) === 6) {
-      // ダクトレール取付(手元のVBAソースに無い分岐。正解CSVの出力を再現)
+    } else if (cfDuctRail(p) === "○") {
+      // ダクトレール取り付け(取付6)
       body +=
         `<div id="installation_block06" class="installation_block free_block01">\r\n` +
         `<h3><span>ご購入の前に必ずご確認ください</span></h3>\r\n` +
@@ -767,7 +768,7 @@ function cfDuctRail(p: ProductFull): string {
 }
 function installIndex(p: ProductFull): number {
   const n = (p.fanAttrs?.installNotes ?? {}) as Record<string, string | null>;
-  // 6: ダクトレール取り付け(実シートで追加された列。手元のVBAソースには無く、正解CSVから挙動を推定)
+  // 6: ダクトレール取り付け(取付6。台帳で追加された列)
   const cells = [n.rosette, n.partialElectric, n.rosette2, n.boltFixing, n.other, cfDuctRail(p)];
   const i = cells.findIndex((v) => !!v);
   return i < 0 ? 0 : i + 1;
@@ -829,7 +830,7 @@ function cfFindKeyword(p: ProductFull): string {
     else s += ";B3";
   }
   const blades = f?.bladeCount ?? 0;
-  s += blades >= 2 && blades <= 8 ? `;F${blades}` : ";F9";
+  s += blades >= 2 && blades <= 9 ? `;F${blades}` : ";F10"; // 10枚以上等はマクロでは Stop(異常データ)
   s += cfMaker(p, 5);
   const price = p.sellingPrice ?? 0;
   if (price >= 70000) s += ";Y9";
