@@ -13,9 +13,9 @@ import {
   yen,
 } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
-import { clearMarks, getMarks, toggleMark } from "../lib/marks";
+import { clearMarks, getMarks, setMarksBulk, toggleMark } from "../lib/marks";
 import { DateRangeFilter, MultiFilter, RangeFilter, TextFilter, type FilterOption } from "../components/filters";
-import { LoadingArea, useLoading } from "../components/Loading";
+import { LoadingArea, Spinner, useLoading } from "../components/Loading";
 
 // CF の状態の絞り込み(空=通常発送 は "__BLANK__"、一覧以外の文言 は "__OTHER__")
 const CF_ARRIVAL_FILTER: Record<string, string> = {
@@ -564,6 +564,37 @@ export function ProductList({ fixedCategory }: ProductListProps) {
     load();
   }, [load]);
 
+  // 見出しの★: 絞り込み結果の全件(表示中のページだけでなく)に★を付ける。全件に付いていれば全件外す
+  const [bulkMarking, setBulkMarking] = useState(false);
+  async function bulkMark() {
+    if (!user) return;
+    const { categories: _ignored, ...restFilters } = colFilters;
+    const body: Record<string, unknown> = { categories: tabCategories, ...restFilters };
+    if (markedOnly) body.productCodes = [...getMarks(user.id)];
+    setBulkMarking(true);
+    try {
+      const { codes } = await api<{ codes: string[] }>("/api/products/search/codes", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      if (codes.length === 0) return;
+      const current = getMarks(user.id);
+      const unmarked = codes.filter((c) => !current.has(c)).length;
+      const marking = unmarked > 0;
+      const message = marking
+        ? `絞り込み結果 ${codes.length.toLocaleString()} 件すべてに★を付けますか？` +
+          (unmarked < codes.length ? `\n（うち ${unmarked.toLocaleString()} 件が新しく★になります）` : "")
+        : `絞り込み結果 ${codes.length.toLocaleString()} 件はすべて★付きです。★をすべて外しますか？`;
+      if (!confirm(message)) return;
+      setMarks(new Set(setMarksBulk(user.id, codes, marking)));
+      if (markedOnly) load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBulkMarking(false);
+    }
+  }
+
   function setFilter(key: string, value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -810,7 +841,16 @@ export function ProductList({ fixedCategory }: ProductListProps) {
       <table className="table-nowrap">
         <thead>
           <tr>
-            <th title="マーク（CSV出力の絞り込みに使用）">★</th>
+            <th>
+              <button
+                className="mark-btn"
+                title="絞り込み結果の全件に★を付ける（全件に付いているときは全件外す）。★は CSV出力の絞り込みに使えます"
+                onClick={bulkMark}
+                disabled={bulkMarking || !data?.total}
+              >
+                {bulkMarking ? <Spinner /> : "★"}
+              </button>
+            </th>
             {renderSortTh("productCode", "商品コード")}
             {visibleCols.map((c) => {
               const isSort = !!c.sortKey;
