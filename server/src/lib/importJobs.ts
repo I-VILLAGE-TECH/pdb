@@ -9,7 +9,7 @@
 // - GCP: 環境変数 IMPORT_JOB_NAME があれば、アップロードされたブックをストレージ(GCS)に置き、
 //        Cloud Run ジョブ(scripts/run-import-job.ts)を起動する。進捗はジョブがDBへ書き、APIはDBを読む
 //        (Cloud Run サービスは応答後にCPUが割り当てられないため、サービス内では処理しない)
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { extractWorkbook, type LedgerRowJson, type ProductJson } from "./excelExtract.js";
@@ -39,6 +39,7 @@ export type ImportJob = {
   processed: number;
   created: number;
   updated: number;
+  changed: number; // 内容が変わった既存商品の数(updated は取り込んだ既存商品すべて)
   softDeleted: number;
   errors: string[];
   startedAt: string;
@@ -62,6 +63,7 @@ async function persistJob(job: ImportJob): Promise<void> {
     processed: job.processed,
     created: job.created,
     updated: job.updated,
+    changed: job.changed,
     softDeleted: job.softDeleted,
     errors: job.errors,
     triggeredBy: job.triggeredBy,
@@ -84,6 +86,7 @@ function rowToJob(row: {
   processed: number;
   created: number;
   updated: number;
+  changed?: number;
   softDeleted: number;
   errors: unknown;
   triggeredBy: string;
@@ -103,6 +106,7 @@ function rowToJob(row: {
     processed: row.processed,
     created: row.created,
     updated: row.updated,
+    changed: row.changed ?? 0,
     softDeleted: row.softDeleted,
     errors: (row.errors as string[]) ?? [],
     startedAt: row.startedAt.toISOString(),
@@ -302,11 +306,13 @@ async function writeProducts(
 
   const channels = await tx.channel.findMany();
   const channelByCode = new Map(channels.map((c) => [c.code, c.id]));
-  const existingCodes = new Set(
+  // 既存商品の前回の取込内容(ハッシュ)。内容が変わった商品だけを「取込で変更」として記録する
+  const existing = new Map(
     (
-      await tx.product.findMany({ select: { productCode: true } })
-    ).map((p) => p.productCode)
+      await tx.product.findMany({ select: { productCode: true, importHash: true, deletedAt: true } })
+    ).map((p) => [p.productCode, p])
   );
+  const changes: { productId: number; kind: "NEW" | "CHANGED" }[] = [];
 
   for (const p of products) {
     if (job.processed % CANCEL_CHECK_EVERY === 0) await throwIfCanceled(job);
@@ -332,12 +338,22 @@ async function writeProducts(
         deletedAt: null, // 再登場した商品は論理削除を解除
       }) as unknown as Prisma.ProductUncheckedCreateInput;
 
-      const isNew = !existingCodes.has(p.productCode);
+      const before = existing.get(p.productCode);
+      const isNew = !before;
+      // 取込内容(ブックから読んだ商品1件分すべて: 台帳の行・SKU・画像・価格を含む)のハッシュ
+      const importHash = createHash("sha256").update(JSON.stringify(p)).digest("hex");
       const product = await tx.product.upsert({
         where: { productCode: p.productCode },
-        create: data,
-        update: data,
+        create: { ...data, importHash },
+        update: { ...data, importHash },
       });
+      // 前回のハッシュが無い商品(この機能より前に取り込んだもの)は比べられないので、変更として扱わない(次回から判定)。
+      // 論理削除から戻った商品は変更として扱う
+      const kind = isNew
+        ? "NEW"
+        : before.deletedAt || (before.importHash != null && before.importHash !== importHash)
+          ? "CHANGED"
+          : null;
 
       if (lightingAttrs) {
         const attrs = clean(lightingAttrs) as Prisma.ProductLightingAttrsUncheckedCreateInput;
@@ -414,6 +430,8 @@ async function writeProducts(
       await tx.$executeRawUnsafe("RELEASE SAVEPOINT import_product");
       if (isNew) job.created++;
       else job.updated++;
+      if (kind) changes.push({ productId: product.id, kind });
+      if (kind === "CHANGED") job.changed++;
     } catch (e) {
       // この商品の書き込みだけ戻す(戻さないとトランザクション全体が使えなくなる)
       await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT import_product");
@@ -443,6 +461,14 @@ async function writeProducts(
     job.softDeleted = result.count;
   }
 
+  // 新規・内容の変更があった商品を記録(中止・エラー時はトランザクションごと戻る)
+  for (let i = 0; i < changes.length; i += 5000) {
+    await tx.importJobChange.createMany({
+      data: changes.slice(i, i + 5000).map((c) => ({ jobId: job.id, ...c })),
+      skipDuplicates: true,
+    });
+  }
+
   await throwIfCanceled(job); // 最後の確認(ここを過ぎるとコミットする)
   return newMakers;
 }
@@ -458,6 +484,7 @@ async function failJob(job: ImportJob, e: unknown): Promise<void> {
     job.status = "CANCELED";
     job.created = 0;
     job.updated = 0;
+    job.changed = 0;
     job.softDeleted = 0;
     job.errors = [];
   } else {
@@ -507,6 +534,7 @@ export async function startImportJob(
     processed: 0,
     created: 0,
     updated: 0,
+    changed: 0,
     softDeleted: 0,
     errors: [],
     startedAt: new Date().toISOString(),

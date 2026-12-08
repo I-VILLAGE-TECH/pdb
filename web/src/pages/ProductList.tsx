@@ -16,6 +16,7 @@ import { useAuth } from "../lib/AuthContext";
 import { clearMarks, getMarks, setMarksBulk, toggleMark } from "../lib/marks";
 import { DateRangeFilter, MultiFilter, RangeFilter, TextFilter, type FilterOption } from "../components/filters";
 import { LoadingArea, Spinner, useLoading } from "../components/Loading";
+import { CsvExportBar, CsvExportSettings, useCsvExport } from "./CsvExport";
 
 // CF の状態の絞り込み(空=通常発送 は "__BLANK__"、一覧以外の文言 は "__OTHER__")
 const CF_ARRIVAL_FILTER: Record<string, string> = {
@@ -34,13 +35,32 @@ const statusBadge: Record<string, string> = {
 
 // 一覧タブ。項目が異なるため「すべて」は設けない。
 // ペンダントライトタブは同じ照明属性を持つシーリングライトを含む（現行PLブックの構成に対応）
-type TabKey = "PENDANT_LIGHT" | "CEILING_FAN";
+export type TabKey = "PENDANT_LIGHT" | "CEILING_FAN";
 const TAB_CATEGORIES: Record<TabKey, string[]> = {
   PENDANT_LIGHT: ["PENDANT_LIGHT", "CEILING_LIGHT"],
   CEILING_FAN: ["CEILING_FAN"],
 };
 
 type ProductListProps = { fixedCategory: TabKey };
+
+type ImportJobOption = {
+  id: string;
+  fileName: string;
+  bookType: "PL" | "CF" | null;
+  finishedAt: string | null;
+  created: number;
+  changed: number;
+};
+
+// 例: 12/08 14:30 PL 変更25・新規3。ファイル名は選択肢の title に出す
+function importJobLabel(j: ImportJobOption): string {
+  const at = j.finishedAt
+    ? new Date(j.finishedAt).toLocaleString("ja-JP", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+    : "";
+  return `${at} ${j.bookType ?? ""} 変更${j.changed}・新規${j.created}`;
+}
+
+const EXCLUDED_KEY = "csvExportExcluded";
 
 // ---- 表示列の定義（表示項目カスタマイズ＋カラムごとの絞り込み） ----
 
@@ -299,9 +319,9 @@ const COLUMNS: ColumnDef[] = [
   productCol("sortNo", "並び順", "運用", { className: "num" }),
   productCol("shippingLeadTime", "出荷納期", "運用"),
   productCol("fsShippingPattern", "FS送料パターン", "運用"),
-  // メモの絞り込みは手書き欄・備考も対象(空白区切りで複数語)
+  // メモ・手書き欄の絞り込みは部分一致(空白区切りで複数語をすべて含む)
   productCol("memo", "メモ", "台帳管理", { filter: { kind: "text", param: "memoQ" } }),
-  productCol("note", "手書き欄・備考", "台帳管理"),
+  productCol("note", "手書き欄・備考", "台帳管理", { filter: { kind: "text", param: "noteQ" } }),
   productCol("inputBy", "入力者", "台帳管理", { scope: "PL", filter: { kind: "text", param: "inputBy" } }),
   ledgerDateCol("workDate", "作業日"),
   ledgerDateCol("newRegDate", "新規登録日"),
@@ -406,6 +426,13 @@ export function ProductList({ fixedCategory }: ProductListProps) {
   const [data, setData] = useState<Paged<Product> | null>(null);
   const [error, setError] = useState("");
   const [marks, setMarks] = useState<Set<string>>(() => (user ? getMarks(user.id) : new Set()));
+  // 「Excel取込で変更」の絞り込みの選択肢(最近の取込)
+  const [importJobs, setImportJobs] = useState<ImportJobOption[]>([]);
+  useEffect(() => {
+    api<{ jobs: ImportJobOption[] }>("/api/products/import-jobs")
+      .then((r) => setImportJobs(r.jobs))
+      .catch(() => setImportJobs([]));
+  }, []);
   // 親行の展開（子バリエーションのインライン表示）
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
 
@@ -415,6 +442,21 @@ export function ProductList({ fixedCategory }: ProductListProps) {
   const sort = params.get("sort") ?? ""; // 空=ソートなし（サーバ既定: 更新日時の新しい順）
   const order = params.get("order") ?? "asc";
   const tabCategories = TAB_CATEGORIES[fixedCategory];
+  // CSV出力の表示(「CSV出力」ボタンで開く)。一覧の絞り込みが出力の対象になり、左端に「出力」チェックを出す
+  const exportMode = params.get("export") === "1";
+  // 出力から外した商品(「出力」のチェックを外したもの)。タブや絞り込みを変えても残す。
+  // 商品詳細を開いて戻っても消えないよう、ブラウザのセッション(タブを閉じるまで)に保存する
+  const [excluded, setExcluded] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(sessionStorage.getItem(EXCLUDED_KEY) ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  useEffect(() => {
+    if (excluded.size > 0) sessionStorage.setItem(EXCLUDED_KEY, JSON.stringify([...excluded]));
+    else sessionStorage.removeItem(EXCLUDED_KEY);
+  }, [excluded]);
 
   // ---- カラムごとの絞り込み ----
   // 適用済み条件はURLパラメータ f にJSONで保持。
@@ -564,6 +606,27 @@ export function ProductList({ fixedCategory }: ProductListProps) {
     load();
   }, [load]);
 
+  // CSV出力に渡す絞り込み条件(ページ・並び順は除く)
+  const markKey = markedOnly ? [...marks].join("\t") : "";
+  const exportCondition = useMemo(() => {
+    const { categories: _ignored, ...restFilters } = colFilters;
+    const cond: Record<string, unknown> = { categories: tabCategories, ...restFilters };
+    if (markedOnly) cond.productCodes = markKey ? markKey.split("\t") : [];
+    return cond;
+  }, [colFilters, tabCategories, markedOnly, markKey]);
+  const csv = useCsvExport(exportMode, fixedCategory, exportCondition, excluded);
+
+  function setExcludedCodes(codes: string[], exclude: boolean) {
+    setExcluded((prev) => {
+      const next = new Set(prev);
+      for (const c of codes) {
+        if (exclude) next.add(c);
+        else next.delete(c);
+      }
+      return next;
+    });
+  }
+
   // 見出しの★: 絞り込み結果の全件(表示中のページだけでなく)に★を付ける。全件に付いていれば全件外す
   const [bulkMarking, setBulkMarking] = useState(false);
   async function bulkMark() {
@@ -594,6 +657,37 @@ export function ProductList({ fixedCategory }: ProductListProps) {
       setBulkMarking(false);
     }
   }
+
+  // CSV出力の表示の開閉。閉じるときはアニメーション(.closing)が終わってから外す。ページ位置は保つ
+  const [exportClosing, setExportClosing] = useState(false);
+  const closeTimerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(closeTimerRef.current), []);
+  function setExportParam(open: boolean) {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (open) next.set("export", "1");
+      else next.delete("export");
+      return next;
+    });
+  }
+  function openExport() {
+    window.clearTimeout(closeTimerRef.current);
+    setExportClosing(false);
+    setExportParam(true);
+  }
+  function closeExport() {
+    if (exportClosing) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setExportParam(false);
+      return;
+    }
+    setExportClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      setExportClosing(false);
+      setExportParam(false);
+    }, 200);
+  }
+  const exportColClass = `export-col${exportClosing ? " closing" : ""}`;
 
   function setFilter(key: string, value: string) {
     const next = new URLSearchParams(params);
@@ -722,7 +816,8 @@ export function ProductList({ fixedCategory }: ProductListProps) {
   }
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.perPage)) : 1;
-  const colCount = 2 + visibleCols.length;
+  const colCount = 2 + visibleCols.length + (exportMode ? 1 : 0);
+  const pageCodes = data?.items.map((p) => p.productCode) ?? [];
   const hasColFilters = Object.keys(colFilters).length > 0;
 
   // タブ切替時は共通フィルタを引き継ぎ、ページ番号はリセット
@@ -751,6 +846,7 @@ export function ProductList({ fixedCategory }: ProductListProps) {
           </Link>
         ))}
       </div>
+      {exportMode && <CsvExportSettings ex={csv} closing={exportClosing} onClose={closeExport} />}
       <div className="toolbar">
         <label className="checkbox-filter">
           <input
@@ -767,6 +863,28 @@ export function ProductList({ fixedCategory }: ProductListProps) {
             onChange={(e) => setFilter("children", e.target.checked ? "1" : "")}
           />
           子SKUも表示
+        </label>
+        <label
+          className="checkbox-filter"
+          title="選んだ Excel取込で、新規に登録された商品と内容が変わった商品だけを表示します"
+        >
+          Excel取込
+          <select
+            style={{ maxWidth: 220 }}
+            title={importJobs.find((j) => j.id === colFilters.importJobId)?.fileName}
+            value={(colFilters.importJobId as string) ?? ""}
+            onChange={(e) => applyFilters({ importJobId: e.target.value || undefined })}
+          >
+            <option value="">指定なし</option>
+            {typeof colFilters.importJobId === "string" && !importJobs.some((j) => j.id === colFilters.importJobId) && (
+              <option value={colFilters.importJobId as string}>(以前の取込)</option>
+            )}
+            {importJobs.map((j) => (
+              <option key={j.id} value={j.id} title={j.fileName}>
+                {importJobLabel(j)}
+              </option>
+            ))}
+          </select>
         </label>
         <span className="muted">★ {marks.size} 件マーク中</span>
         {marks.size > 0 && (
@@ -822,15 +940,23 @@ export function ProductList({ fixedCategory }: ProductListProps) {
               </div>
             )}
           </div>
-          <Link to="/exports">
-            <button>CSV出力</button>
-          </Link>
-          <Link to={`/products/sheet?category=${fixedCategory}`}>
-            <button>シート編集</button>
-          </Link>
-          <Link to={`/products/new?category=${fixedCategory}`}>
-            <button className="primary">＋ 商品登録</button>
-          </Link>
+          {/* CSV出力の表示中は、閉じるは設定パネル・出力バーの「✕」で行い、ここのボタン(CSV出力・シート編集・商品登録)は出さない */}
+          {!exportMode && (
+            <>
+              <button
+                onClick={openExport}
+                title="この一覧の絞り込みを対象に、各モール向けの CSV・HTML を出力します"
+              >
+                CSV出力
+              </button>
+              <Link to={`/products/sheet?category=${fixedCategory}`}>
+                <button>シート編集</button>
+              </Link>
+              <Link to={`/products/new?category=${fixedCategory}`}>
+                <button className="primary">＋ 商品登録</button>
+              </Link>
+            </>
+          )}
         </div>
       </div>
 
@@ -841,6 +967,19 @@ export function ProductList({ fixedCategory }: ProductListProps) {
       <table className="table-nowrap">
         <thead>
           <tr>
+            {exportMode && (
+              <th className={exportColClass} title="チェックを外すと出力対象外(このページの商品をまとめて切り替え)">
+                <label className="checkbox-filter">
+                  <input
+                    type="checkbox"
+                    checked={pageCodes.length > 0 && pageCodes.every((c) => !excluded.has(c))}
+                    disabled={pageCodes.length === 0}
+                    onChange={(e) => setExcludedCodes(pageCodes, !e.target.checked)}
+                  />
+                  出力
+                </label>
+              </th>
+            )}
             <th>
               <button
                 className="mark-btn"
@@ -896,6 +1035,7 @@ export function ProductList({ fixedCategory }: ProductListProps) {
             })}
           </tr>
           <tr className="filter-row">
+            {exportMode && <th className={`filter-cell ${exportColClass}`} />}
             <th className="filter-cell" />
             <th className="filter-cell">
               <TextFilter
@@ -910,7 +1050,17 @@ export function ProductList({ fixedCategory }: ProductListProps) {
         <tbody>
           {data?.items.map((p) => (
             <React.Fragment key={p.id}>
-            <tr>
+            <tr style={exportMode && excluded.has(p.productCode) ? { opacity: 0.4 } : undefined}>
+              {exportMode && (
+                <td className={exportColClass}>
+                  <input
+                    type="checkbox"
+                    title="チェックを外すと出力対象外"
+                    checked={!excluded.has(p.productCode)}
+                    onChange={(e) => setExcludedCodes([p.productCode], !e.target.checked)}
+                  />
+                </td>
+              )}
               <td>
                 <button
                   className={`mark-btn ${marks.has(p.productCode) ? "marked" : ""}`}
@@ -949,6 +1099,7 @@ export function ProductList({ fixedCategory }: ProductListProps) {
             </tr>
             {(showChildren || expandedIds.has(p.id)) && (
               <tr className="variation-expand-row">
+                {exportMode && <td className={exportColClass} />}
                 <td />
                 <td colSpan={colCount - 1}>
                   <table className="variation-subtable">
@@ -1027,6 +1178,17 @@ export function ProductList({ fixedCategory }: ProductListProps) {
             次へ
           </button>
         </div>
+      )}
+
+      {exportMode && (
+        <CsvExportBar
+          ex={csv}
+          tab={fixedCategory}
+          closing={exportClosing}
+          onClose={closeExport}
+          excludedSize={excluded.size}
+          onResetExcluded={() => setExcluded(new Set())}
+        />
       )}
     </div>
   );

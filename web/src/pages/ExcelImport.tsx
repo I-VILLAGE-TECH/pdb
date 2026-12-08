@@ -22,6 +22,7 @@ type ImportJob = {
   processed: number;
   created: number;
   updated: number;
+  changed?: number; // 内容が変わった既存商品の数(updated は取り込んだ既存商品すべて)
   softDeleted: number;
   errors: string[];
   startedAt: string;
@@ -207,6 +208,12 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 const MODE_LABEL: Record<string, string> = { diff: "差分更新", replace: "全入れ替え" };
+
+// 商品一覧を「Excel取込で変更」(この取込)で絞り込んで開く URL。PL ブックはペンダントライト、CF ブックはシーリングファンのタブ
+function changedProductsUrl(job: ImportJob): string {
+  const tab = job.bookType === "CF" ? "fan" : "pendant";
+  return `/products/${tab}?f=${encodeURIComponent(JSON.stringify({ importJobId: job.id }))}`;
+}
 
 export function ExcelImport() {
   const [file, setFile] = useState<File | null>(null);
@@ -450,9 +457,15 @@ export function ExcelImport() {
           {currentJob.status === "DONE" && (
             <div>
               取込完了: 新規 {currentJob.created.toLocaleString()} 件 / 更新{" "}
-              {currentJob.updated.toLocaleString()} 件
+              {currentJob.updated.toLocaleString()} 件(うち内容の変更 {(currentJob.changed ?? 0).toLocaleString()} 件)
               {currentJob.mode === "replace" && <> / 削除（非表示） {currentJob.softDeleted.toLocaleString()} 件</>}
               {currentJob.errors.length > 0 && <> / 失敗 {currentJob.errors.length} 件</>}
+              {currentJob.created + (currentJob.changed ?? 0) > 0 && (
+                <>
+                  {" ・ "}
+                  <Link to={changedProductsUrl(currentJob)}>新規・変更のあった商品を商品一覧で見る</Link>
+                </>
+              )}
             </div>
           )}
           {currentJob.status === "DONE" && currentJob.masterReview && (
@@ -510,10 +523,16 @@ export function ExcelImport() {
                 </span>{" "}
                 {j.status === "DONE" && (
                   <span className="muted">
-                    新規{j.created}/更新{j.updated}
+                    新規{j.created}/更新{j.updated}(変更{j.changed ?? 0})
                     {j.mode === "replace" && `/削除${j.softDeleted}`}
                     {j.errors.length > 0 && `/失敗${j.errors.length}`}
                   </span>
+                )}
+                {j.status === "DONE" && j.created + (j.changed ?? 0) > 0 && (
+                  <>
+                    {" "}
+                    <Link to={changedProductsUrl(j)}>商品一覧で見る</Link>
+                  </>
                 )}
               </td>
               <td>

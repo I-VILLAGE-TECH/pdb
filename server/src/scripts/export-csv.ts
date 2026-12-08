@@ -4,7 +4,7 @@
 //   --book: 対象ブック。PL=「XX-9999」形式の商品コード、CF=それ以外(シーリングファン一覧)
 import { writeFileSync } from "node:fs";
 import { prisma } from "../lib/prisma.js";
-import { generateRows, buildCsvText, encodeCsv, type Filter } from "../routes/exports.js";
+import { filterQuery, generateRows, buildCsvText, encodeCsv, type Filter } from "../routes/exports.js";
 import { buildMallFile } from "../lib/mallCsv.js";
 
 function arg(name: string, def?: string): string | undefined {
@@ -28,7 +28,7 @@ const productCodes = live
   .filter((c) => /^[A-Z]+-\d/.test(c) === (book === "PL"));
 
 const started = Date.now();
-const result = await generateRows({ channelId: channel.id, productCodes, fileType });
+const result = await generateRows(filterQuery.parse({ channelId: channel.id, productCodes, fileType }));
 const { header, rows } = result;
 // futureshop以外の連携先は種別定義の形式(区切り・クォート・文字コード)で書く。分割はしない
 if ("mallSpec" in result && result.mallSpec) writeFileSync(out, buildMallFile(result.mallSpec, rows));

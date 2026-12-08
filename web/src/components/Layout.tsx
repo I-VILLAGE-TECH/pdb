@@ -31,8 +31,8 @@ const NAV_GROUPS: NavGroup[] = [
     key: "channels",
     label: "連携",
     items: [
-      { to: "/exports", label: "CSV出力" },
-      { to: "/images", label: "画像（アップロード・出力）" },
+      // CSV出力は商品一覧の「CSV出力」に統合(画面・メニューは廃止)
+      { to: "/images", label: "画像" },
       // 連携状況(/sync)・連携先設定(/channels)は Phase2(API連携・差分管理)で使うためメニューには出さない。画面とルートは残す
     ],
   },
