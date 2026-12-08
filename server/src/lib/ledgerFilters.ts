@@ -9,7 +9,8 @@ export const LEDGER_DATE_FIELDS = ["workDate", "newRegDate", "publishedDate", "e
 export type LedgerDateField = (typeof LEDGER_DATE_FIELDS)[number];
 
 export const ledgerFilterShape = {
-  memoQ: z.string().optional(), // メモ・手書き欄の部分一致(空白区切りはすべて含む)
+  memoQ: z.string().optional(), // メモの部分一致(空白区切りはすべて含む)
+  noteQ: z.string().optional(), // 手書き欄・備考の部分一致(空白区切りはすべて含む)
   inputBy: z.string().optional(), // 入力者の部分一致
   workDateFrom: ymd.optional(),
   workDateTo: ymd.optional(),
@@ -32,17 +33,16 @@ function dateRange(from?: string, to?: string): Prisma.DateTimeNullableFilter | 
   };
 }
 
+// 空白(全角含む)区切りの語。すべて含むもの(AND)で絞り込む
+function words(q?: string): string[] {
+  return (q ?? "").split(/[\s　]+/).filter(Boolean);
+}
+
 // AND 条件の配列で返す(呼び出し側の OR(キーワード検索)とぶつからないよう AND に入れる)
 export function ledgerFilterWhere(f: LedgerFilter): Prisma.ProductWhereInput[] {
   const and: Prisma.ProductWhereInput[] = [];
-  for (const word of (f.memoQ ?? "").split(/[\s　]+/).filter(Boolean)) {
-    and.push({
-      OR: [
-        { memo: { contains: word, mode: "insensitive" } },
-        { note: { contains: word, mode: "insensitive" } },
-      ],
-    });
-  }
+  for (const word of words(f.memoQ)) and.push({ memo: { contains: word, mode: "insensitive" } });
+  for (const word of words(f.noteQ)) and.push({ note: { contains: word, mode: "insensitive" } });
   if (f.inputBy) and.push({ inputBy: { contains: f.inputBy, mode: "insensitive" } });
   for (const field of LEDGER_DATE_FIELDS) {
     const r = dateRange(f[`${field}From`], f[`${field}To`]);

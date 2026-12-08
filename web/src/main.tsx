@@ -12,7 +12,6 @@ import { ProductNew } from "./pages/ProductNew";
 import { Masters } from "./pages/Masters";
 import { Channels } from "./pages/Channels";
 import { SyncStatus } from "./pages/SyncStatus";
-import { CsvExport } from "./pages/CsvExport";
 import { Users } from "./pages/Users";
 import { ExcelImport } from "./pages/ExcelImport";
 import { Manual } from "./pages/Manual";
@@ -37,7 +36,6 @@ const router = createBrowserRouter([
       { path: "masters", element: <Masters /> },
       { path: "channels", element: <Channels /> },
       { path: "sync", element: <SyncStatus /> },
-      { path: "exports", element: <CsvExport /> },
       { path: "users", element: <Users /> },
       { path: "imports", element: <ExcelImport /> },
       { path: "manual", element: <Manual /> },

@@ -57,33 +57,13 @@ import {
   YAHOO_PL_FILE_TYPES,
 } from "../lib/yahoo/yahooPlExport.js";
 
-import { ledgerFilterShape, ledgerFilterWhere } from "../lib/ledgerFilters.js";
+import { buildListWhere, productFilterSchema, type ProductFilter } from "./products.js";
 export const exportsRouter = Router();
 
-const exportCategoryEnum = z.enum(["PENDANT_LIGHT", "CEILING_LIGHT", "CEILING_FAN", "OTHER"]);
-
-export const filterQuery = z.object({
+// 絞り込みは商品一覧と同じ条件(routes/products.ts productFilterSchema・buildListWhere)。
+// 画面の「対象データ」は商品一覧そのもので、出力から外した商品(excludeCodes)はここで除く
+export const filterQuery = productFilterSchema.extend({
   channelId: z.coerce.number().int(),
-  q: z.string().optional(),
-  category: exportCategoryEnum.optional(),
-  categories: z.array(exportCategoryEnum).optional(), // タブ切替（PLタブ=PL+CL）
-  status: z
-    .enum([
-      "ACTIVE",
-      "HIDDEN",
-      "DISCONTINUED",
-      "DISCONTINUED_IN_STOCK",
-      "BACKORDER",
-      "RESERVE",
-    ])
-    .optional(),
-  makerId: z.coerce.number().int().optional(),
-  updatedFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  updatedTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  // メモ・入力者・作業日などの台帳の作業管理列(商品一覧と同じ条件)
-  ...ledgerFilterShape,
-  // マーク付きのみ出力（クライアントのローカルストレージから商品コードを受け取る）
-  productCodes: z.array(z.string().min(1)).max(20000).optional(),
   // ファイル種別: products(商品CSV・既定) / futureshopのサブCSV各種 /
   // Excelボタン相当のセット(option_set=オプション2種, variation_set_new/update=バリエーション4種(CFは3種)をZIPで)
   // CF固有: tag=商品タグ / image_alt=商品画像ALT / comment16=独自コメント16部分更新
@@ -93,33 +73,8 @@ export const filterQuery = z.object({
 
 export type Filter = z.infer<typeof filterQuery>;
 
-export function buildWhere(f: Filter): Prisma.ProductWhereInput {
-  return {
-    deletedAt: null,
-    ...(f.productCodes && { productCode: { in: f.productCodes } }),
-    ...(f.category && { category: f.category }),
-    ...(f.categories && { category: { in: f.categories } }),
-    ...(f.status && { status: f.status }),
-    ...(f.makerId && { makerId: f.makerId }),
-    AND: ledgerFilterWhere(f),
-    ...((f.updatedFrom || f.updatedTo) && {
-      updatedAt: {
-        ...(f.updatedFrom && { gte: new Date(`${f.updatedFrom}T00:00:00+09:00`) }),
-        ...(f.updatedTo && {
-          lt: new Date(new Date(`${f.updatedTo}T00:00:00+09:00`).getTime() + 24 * 60 * 60 * 1000),
-        }),
-      },
-    }),
-    ...(f.q && {
-      OR: [
-        { productCode: { contains: f.q, mode: "insensitive" } },
-        { name: { contains: f.q, mode: "insensitive" } },
-        { modelNumber: { contains: f.q, mode: "insensitive" } },
-        { janCode: { contains: f.q } },
-        { variations: { some: { skuCode: { contains: f.q, mode: "insensitive" } } } },
-      ],
-    }),
-  };
+export function buildWhere(f: ProductFilter): Prisma.ProductWhereInput {
+  return buildListWhere(f);
 }
 
 type ProductFull = Prisma.ProductGetPayload<{
@@ -513,6 +468,11 @@ function csvField(s: string): string {
 
 type ExportProgress = (phase: string, processed: number, total: number) => void;
 
+// プレビューで返す行数。CSV は全件作ってから先頭だけ返すので、増やしても変わるのは送るデータ量と画面の描画だけ
+const PREVIEW_ROWS = 100;
+// プレビューのセルの最大文字数(商品説明の HTML など長い値は切り詰めて送る。画面でも 1 セルは 260px で省略表示)
+const PREVIEW_CELL_CHARS = 200;
+
 // 楽天・Yahoo PL(台帳の行から作る GAS の移植)は対象ブックを種別(PL/CF)で決める(商品コードの形式で判定)。
 // 画面のタブのカテゴリ条件は使わない
 function ledgerWhere(f: Filter): Prisma.ProductWhereInput {
@@ -534,7 +494,7 @@ export async function generateRows(f: Filter, onProgress?: ExportProgress) {
     }
     const rakuten = await generateRakutenCsv(spec.key, ledgerWhere(f), {
       persist: false,
-      keepRows: 5, // プレビューは先頭5行。件数は rakuten.total
+      keepRows: PREVIEW_ROWS, // プレビューは先頭だけ。件数は rakuten.total
       onProgress: (n) => onProgress?.("生成中", n, 0),
     });
     const rows = rakuten.rows.map((r) => Array.from(r, (v) => (v == null ? "" : String(v))));
@@ -544,7 +504,7 @@ export async function generateRows(f: Filter, onProgress?: ExportProgress) {
   const yahooPl = channel.code === "yahoo" ? findYahooPlFileType(f.fileType) : undefined;
   if (yahooPl) {
     const r = await generateYahooPlCsv(yahooPl.key, ledgerWhere(f), {
-      keepRows: 5,
+      keepRows: PREVIEW_ROWS,
       onProgress: (n) => onProgress?.("生成中", n, 0),
     });
     const rows = r.rows.map((row) => Array.from(row, (v) => (v == null ? "" : String(v))));
@@ -794,7 +754,14 @@ async function handlePreview(req: Request, res: Response, next: NextFunction) {
     res.json({
       channel: { code: channel.code, name: channel.name, charset: channel.charset },
       header,
-      rows: rows.slice(0, 5),
+      rows: rows
+        .slice(0, PREVIEW_ROWS)
+        .map((row) =>
+          row.map((v) => {
+            const cell = String(v ?? "");
+            return cell.length > PREVIEW_CELL_CHARS ? `${cell.slice(0, PREVIEW_CELL_CHARS)}…(全${cell.length}文字)` : cell;
+          })
+        ),
       total: "ledgerTotal" in result ? result.ledgerTotal : rows.length,
       // 分割目安: サブCSVは種別ごとの件数(PL/CFで異なる。subMeta)、他連携先は種別定義、商品CSVはchannels.split_rows
       splitRows: subMetaOf(result)?.splitRows ?? mallSpecOf(result)?.splitRows ?? channel.splitRows,
@@ -805,6 +772,23 @@ async function handlePreview(req: Request, res: Response, next: NextFunction) {
 }
 exportsRouter.get("/preview", handlePreview);
 exportsRouter.post("/preview", handlePreview);
+
+// 出力対象の件数: 絞り込み条件に合う商品の件数と、そのうち出力から外した商品の件数(画面の出力ボタンの横に出す)
+exportsRouter.post("/count", async (req, res, next) => {
+  try {
+    const { excludeCodes, ...f } = filterQuery.parse({ channelId: 0, ...req.body });
+    const where = buildWhere(f);
+    const [total, excluded] = await Promise.all([
+      prisma.product.count({ where }),
+      excludeCodes?.length
+        ? prisma.product.count({ where: { AND: [where, { productCode: { in: excludeCodes } }] } })
+        : Promise.resolve(0),
+    ]);
+    res.json({ total, excluded });
+  } catch (e) {
+    next(e);
+  }
+});
 
 // CSVダウンロード
 async function handleCsv(req: Request, res: Response, next: NextFunction) {

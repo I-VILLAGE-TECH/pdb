@@ -1129,3 +1129,164 @@ th.drag-over {
   text-align: center;
   vertical-align: 1px;
 }
+
+/* CSV出力: 画面下に固定する出力バー(件数と出力ボタン) */
+.export-actionbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0 -4px;
+  padding: 12px 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px 8px 0 0;
+  box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.08);
+}
+.export-actionbar .export-count {
+  flex: 1 1 320px;
+  line-height: 1.6;
+}
+.export-actionbar .export-count b {
+  font-size: 18px;
+}
+.export-actionbar .export-buttons {
+  display: flex;
+  gap: 8px;
+}
+.export-actionbar .export-note {
+  flex-basis: 100%;
+}
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  cursor: pointer;
+  font: inherit;
+}
+.link-button:hover {
+  text-decoration: underline;
+}
+
+/* CSV出力の開閉アニメーション: 設定パネルは上から伸び、出力バーは下からせり上がり、「出力」列はフェード */
+.csv-export-settings {
+  background: #eaf1fd; /* 通常の一覧(白)と区別する */
+  border-color: #d3e0f7;
+}
+.csv-export-settings .export-target {
+  background: #fff;
+}
+.csv-export-reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: export-panel-open 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.csv-export-reveal.closing {
+  animation: export-panel-close 0.2s ease-in both;
+}
+.csv-export-reveal-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+@keyframes export-panel-open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes export-panel-close {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+.export-actionbar {
+  animation: export-bar-open 0.28s ease-out both;
+}
+.export-actionbar.closing {
+  animation: export-bar-close 0.2s ease-in both;
+}
+@keyframes export-bar-open {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+}
+@keyframes export-bar-close {
+  to {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+}
+.export-col {
+  animation: export-col-open 0.28s ease-out both;
+}
+.export-col.closing {
+  animation: export-col-close 0.2s ease-in both;
+}
+@keyframes export-col-open {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes export-col-close {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .csv-export-reveal,
+  .export-actionbar,
+  .export-col {
+    animation: none !important;
+  }
+}
+
+/* CSV出力を閉じるボタン(目立たせる) */
+button.export-close-button {
+  background: #1e293b;
+  border-color: #1e293b;
+  color: #fff;
+  font-weight: 600;
+}
+button.export-close-button:hover {
+  background: #0f172a;
+}
+.export-buttons-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+/* 横に長い表を見せるモーダル(CSVのプレビュー) */
+.modal.modal-wide {
+  width: min(1400px, calc(100vw - 40px));
+}
+/* プレビューの表: モーダルの中で縦横にスクロールし、見出し行は上に固定(閉じるボタンも隠れない) */
+.modal.modal-wide {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.preview-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.preview-scroll table {
+  overflow: visible; /* table の overflow: hidden があると見出しが固定されない */
+  border-collapse: separate; /* collapse だと固定した見出しの上に行が透けて見える */
+  border-spacing: 0;
+}
+.preview-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}

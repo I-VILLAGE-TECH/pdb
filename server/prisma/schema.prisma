@@ -114,9 +114,26 @@ model ImportJob {
   cancelRequestedBy String?   @map("cancel_requested_by")
   // 取込後のマスタ確認: 汎用マスタに無い値・新しく作ったメーカー・確認済みの記録(lib/importJobs.ts MasterReview)
   masterReview Json?    @map("master_review")
+  // 内容が変わった既存商品の数(updated は取り込んだ既存商品すべての数)
+  changed      Int      @default(0)
+  changes      ImportJobChange[]
 
   @@index([startedAt])
   @@map("import_jobs")
+}
+
+// Excel取込で新規・内容の変更があった商品(商品一覧の「Excel取込で変更」の絞り込みに使う)。
+// 変更の判定は商品ごとの取込内容のハッシュ(products.import_hash)を前回の取込と比べる
+model ImportJobChange {
+  jobId     String     @map("job_id")
+  job       ImportJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  productId Int        @map("product_id")
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  kind      String // NEW(新規) / CHANGED(内容の変更)
+
+  @@id([jobId, productId])
+  @@index([productId])
+  @@map("import_job_changes")
 }
 
 // ============================================================
@@ -279,6 +296,9 @@ model Product {
 
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at") // 差分連携の起点
+  // 前回の Excel取込で読み込んだ内容のハッシュ(次の取込で内容が変わったかの判定に使う)
+  importHash    String?           @map("import_hash")
+  importChanges ImportJobChange[]
   deletedAt DateTime? @map("deleted_at") // 論理削除
 
   @@index([category, status])

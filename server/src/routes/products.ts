@@ -31,6 +31,7 @@ const listQuery = z.object({
   makerId: z.coerce.number().int().optional(),
   // ---- カラムごとの絞り込み（POST /search のボディで受ける） ----
   productCode: z.string().optional(), // 部分一致
+  importJobId: z.string().optional(), // この Excel取込で新規・内容の変更があった商品(import_job_changes)
   name: z.string().optional(),
   modelNumber: z.string().optional(),
   janCode: z.string().optional(),
@@ -87,10 +88,15 @@ function buildOrderBy(
   return [primary, { productCode: "asc" }];
 }
 
-const exportFilter = listQuery.extend({
+// 商品一覧の絞り込み条件。CSV出力(routes/exports.ts)も同じ条件を使う
+export const productFilterSchema = listQuery.extend({
   // マーク付きのみ出力（クライアントのローカルストレージから商品コードを受け取る）
   productCodes: z.array(z.string().min(1)).max(20000).optional(),
+  // CSV出力の対象データで「出力」のチェックを外した商品(出力から外す)
+  excludeCodes: z.array(z.string().min(1)).max(20000).optional(),
 });
+const exportFilter = productFilterSchema;
+export type ProductFilter = z.infer<typeof productFilterSchema>;
 
 const ARRIVAL_BLANK = "__BLANK__";
 const ARRIVAL_OTHER = "__OTHER__";
@@ -109,7 +115,7 @@ function arrivalWhere(arrivals: string[] | undefined): Prisma.ProductWhereInput[
   return [{ OR: or }];
 }
 
-function buildListWhere(q: z.infer<typeof exportFilter>): Prisma.ProductWhereInput {
+export function buildListWhere(q: ProductFilter): Prisma.ProductWhereInput {
   // 照明系拡張・ファン系拡張のカラム絞り込みは1:1リレーションにまとめる
   const lightingWhere: Prisma.ProductLightingAttrsWhereInput = {
     ...(q.installationTypes && { installationType: { in: q.installationTypes } }),
@@ -132,7 +138,6 @@ function buildListWhere(q: z.infer<typeof exportFilter>): Prisma.ProductWhereInp
 
   return {
     deletedAt: null,
-    ...(q.productCodes && { productCode: { in: q.productCodes } }),
     ...(q.category && { category: q.category }),
     ...(q.status && { status: q.status }),
     ...(q.kind && { productKind: q.kind }),
@@ -150,7 +155,14 @@ function buildListWhere(q: z.infer<typeof exportFilter>): Prisma.ProductWhereInp
     ...(q.bodyColors && { bodyColor: { in: q.bodyColors } }),
     ...(q.colorCodes && { colorCode: { in: q.colorCodes } }),
     ...(q.colorCategories && { colorCategory: { in: q.colorCategories } }),
-    AND: [...ledgerFilterWhere(q), ...arrivalWhere(q.arrivals)],
+    // ★のみ(productCodes)・出力から外した商品(excludeCodes)は、商品コードの部分一致(productCode)とぶつからないよう AND に入れる
+    AND: [
+      ...(q.productCodes ? [{ productCode: { in: q.productCodes } }] : []),
+      ...(q.excludeCodes?.length ? [{ productCode: { notIn: q.excludeCodes } }] : []),
+      ...(q.importJobId ? [{ importChanges: { some: { jobId: q.importJobId } } }] : []),
+      ...ledgerFilterWhere(q),
+      ...arrivalWhere(q.arrivals),
+    ],
     ...(Object.keys(lightingWhere).length > 0 && { lightingAttrs: lightingWhere }),
     ...(Object.keys(fanWhere).length > 0 && { fanAttrs: fanWhere }),
     ...(priceRange && { totalPrice: priceRange }),
@@ -320,6 +332,21 @@ const facetFields = z.enum([
   "bladeCount",
   "bladeColor1",
 ]);
+
+// 「Excel取込で変更」の絞り込みの選択肢: 最近の完了した取込(新しい順)と、新規・内容の変更の件数
+productsRouter.get("/import-jobs", async (_req, res, next) => {
+  try {
+    const jobs = await prisma.importJob.findMany({
+      where: { status: "DONE" },
+      orderBy: { startedAt: "desc" },
+      take: 20,
+      select: { id: true, fileName: true, bookType: true, finishedAt: true, created: true, changed: true },
+    });
+    res.json({ jobs });
+  } catch (e) {
+    next(e);
+  }
+});
 
 productsRouter.get("/facets", async (req, res, next) => {
   try {
