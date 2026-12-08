@@ -98,7 +98,7 @@ model ImportJob {
   fileName    String    @map("file_name")
   bookType    String?   @map("book_type") // PL / CF
   mode        String // diff / replace
-  status      String // PARSING / RUNNING / DONE / ERROR
+  status      String // QUEUED / PARSING / RUNNING / DONE / ERROR / CANCELED
   total       Int       @default(0)
   processed   Int       @default(0)
   created     Int       @default(0)
@@ -108,6 +108,10 @@ model ImportJob {
   triggeredBy String    @map("triggered_by")
   startedAt   DateTime  @map("started_at")
   finishedAt  DateTime? @map("finished_at")
+  // 中止の依頼(画面の［中止］)。取込処理が定期的に見て、あればトランザクションを巻き戻して CANCELED にする。
+  // 進捗の保存(status 等)と別の列にして、取込処理の保存で上書きされないようにしている
+  cancelRequestedAt DateTime? @map("cancel_requested_at")
+  cancelRequestedBy String?   @map("cancel_requested_by")
   // 取込後のマスタ確認: 汎用マスタに無い値・新しく作ったメーカー・確認済みの記録(lib/importJobs.ts MasterReview)
   masterReview Json?    @map("master_review")
 

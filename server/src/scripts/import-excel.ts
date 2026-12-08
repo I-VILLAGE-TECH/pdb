@@ -23,7 +23,7 @@ for (;;) {
   const line = `${j.status} ${j.processed}/${j.total}`;
   if (line !== last) console.log(line);
   last = line;
-  if (j.status === "DONE" || j.status === "ERROR") {
+  if (j.status === "DONE" || j.status === "ERROR" || j.status === "CANCELED") {
     console.log(
       `book=${j.bookType} created=${j.created} updated=${j.updated} softDeleted=${j.softDeleted} errors=${j.errors.length}`
     );
