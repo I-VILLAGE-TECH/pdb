@@ -207,6 +207,21 @@ async function handleList(req: Request, res: Response, next: NextFunction) {
 productsRouter.get("/", handleList);
 productsRouter.post("/search", handleList);
 
+// 一覧の見出しの★(一括マーク)用: 絞り込み条件に合う商品コードを全件返す(ページングなし)
+productsRouter.post("/search/codes", async (req, res, next) => {
+  try {
+    const q = exportFilter.parse(req.body);
+    const rows = await prisma.product.findMany({
+      where: buildListWhere(q),
+      select: { productCode: true },
+      orderBy: { productCode: "asc" },
+    });
+    res.json({ codes: rows.map((r) => r.productCode) });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // CSV出力（一覧と同じフィルタ条件で全件）
 const CATEGORY_JA: Record<string, string> = {
   PENDANT_LIGHT: "ペンダントライト",
