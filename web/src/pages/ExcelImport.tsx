@@ -17,7 +17,7 @@ type ImportJob = {
   fileName: string;
   bookType?: "PL" | "CF";
   mode: "diff" | "replace";
-  status: "QUEUED" | "PARSING" | "RUNNING" | "DONE" | "ERROR";
+  status: "QUEUED" | "PARSING" | "RUNNING" | "DONE" | "ERROR" | "CANCELED";
   total: number;
   processed: number;
   created: number;
@@ -28,7 +28,14 @@ type ImportJob = {
   finishedAt?: string;
   triggeredBy: string;
   masterReview?: MasterReview;
+  cancelRequestedAt?: string;
+  cancelRequestedBy?: string;
 };
+
+// 実行中(中止できる状態)か
+function isActive(j: ImportJob | null): boolean {
+  return !!j && (j.status === "QUEUED" || j.status === "PARSING" || j.status === "RUNNING");
+}
 
 // 確認が必要か(未登録の値か新しいメーカーがあり、まだ「確認済み」にしていない)
 function needsMasterReview(j: ImportJob): boolean {
@@ -196,6 +203,7 @@ const STATUS_LABEL: Record<string, string> = {
   RUNNING: "取込中",
   DONE: "完了",
   ERROR: "エラー",
+  CANCELED: "中止",
 };
 
 const MODE_LABEL: Record<string, string> = { diff: "差分更新", replace: "全入れ替え" };
@@ -208,17 +216,31 @@ export function ExcelImport() {
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadStartedAt, setUploadStartedAt] = useState<number | null>(null);
+  const [canceling, setCanceling] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const loadHistory = useCallback(() => {
-    api<ImportJob[]>("/api/imports").then(setHistory).catch(() => {});
+    return api<ImportJob[]>("/api/imports")
+      .then((list) => {
+        setHistory(list);
+        return list;
+      })
+      .catch(() => [] as ImportJob[]);
   }, []);
 
   useEffect(() => {
-    loadHistory();
+    // 画面を開き直したとき、実行中の取込があれば進捗の表示(と中止)に戻る
+    loadHistory().then((list) => {
+      const running = list.find((j) => isActive(j));
+      if (running) {
+        setCurrentJob(running);
+        poll(running.id);
+      }
+    });
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadHistory]);
 
   function poll(jobId: string) {
@@ -227,7 +249,7 @@ export function ExcelImport() {
       try {
         const job = await api<ImportJob>(`/api/imports/${jobId}`);
         setCurrentJob(job);
-        if (job.status === "DONE" || job.status === "ERROR") {
+        if (!isActive(job)) {
           if (pollRef.current) clearInterval(pollRef.current);
           loadHistory();
         }
@@ -273,6 +295,26 @@ export function ExcelImport() {
     } finally {
       setUploading(false);
       setUploadStartedAt(null);
+    }
+  }
+
+  // 取込の中止。サーバーは書き込みをすべて取込前の状態に戻してから「中止」にする
+  async function cancelJob() {
+    if (!currentJob) return;
+    if (
+      !confirm(
+        "取込を中止します。\nここまでに取り込んだ内容もすべて取り消し、取込前の状態に戻します。よろしいですか？"
+      )
+    ) {
+      return;
+    }
+    setCanceling(true);
+    try {
+      setCurrentJob(await api<ImportJob>(`/api/imports/${currentJob.id}/cancel`, { method: "POST" }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCanceling(false);
     }
   }
 
@@ -330,13 +372,7 @@ export function ExcelImport() {
         <button
           type="submit"
           className="primary"
-          disabled={
-            !file ||
-            uploading ||
-            currentJob?.status === "QUEUED" ||
-            currentJob?.status === "RUNNING" ||
-            currentJob?.status === "PARSING"
-          }
+          disabled={!file || uploading || isActive(currentJob)}
         >
           {uploading ? (
             <>
@@ -361,7 +397,7 @@ export function ExcelImport() {
           <h3 style={{ marginTop: 0 }}>
             {currentJob.fileName}
             <span className="badge gray" style={{ marginLeft: 8 }}>
-              {STATUS_LABEL[currentJob.status]}
+              {isActive(currentJob) && currentJob.cancelRequestedAt ? "中止処理中" : STATUS_LABEL[currentJob.status]}
             </span>
             {currentJob.bookType && (
               <span className="badge" style={{ marginLeft: 6 }}>
@@ -369,28 +405,47 @@ export function ExcelImport() {
               </span>
             )}
           </h3>
-          {(currentJob.status === "QUEUED" || currentJob.status === "RUNNING" || currentJob.status === "PARSING") && (
+          {isActive(currentJob) && (
             <>
               {/* 件数が分かるまで(起動待ち・解析中)は流れるバー、取込中は%に縞模様を重ねて動きを見せる */}
               <ProgressBar percent={currentJob.status === "RUNNING" && currentJob.total > 0 ? progress : null} />
-              <LoadingStatus
-                message={
-                  currentJob.status === "QUEUED"
-                    ? "取込処理を起動しています"
-                    : currentJob.status === "PARSING"
-                      ? "ブックを解析しています"
-                      : `取込中 ${currentJob.processed.toLocaleString()} / ${currentJob.total.toLocaleString()} 件（${progress}%）`
-                }
-                startedAt={currentJob.startedAt}
-                note={
-                  currentJob.status === "QUEUED"
-                    ? "起動に数十秒かかることがあります"
-                    : currentJob.status === "PARSING"
-                      ? "ブックの大きさにより1分程度かかります"
-                      : "全件で数分かかります。この画面を閉じても取込は続きます"
-                }
-              />
+              {currentJob.cancelRequestedAt ? (
+                <div style={{ marginTop: 8 }}>
+                  <Spinner />
+                  中止しています…（取り込んだ内容を取込前の状態に戻しています。数秒かかります）
+                </div>
+              ) : (
+                <>
+                  <LoadingStatus
+                    message={
+                      currentJob.status === "QUEUED"
+                        ? "取込処理を起動しています"
+                        : currentJob.status === "PARSING"
+                          ? "ブックを解析しています"
+                          : `取込中 ${currentJob.processed.toLocaleString()} / ${currentJob.total.toLocaleString()} 件（${progress}%）`
+                    }
+                    startedAt={currentJob.startedAt}
+                    note={
+                      currentJob.status === "QUEUED"
+                        ? "起動に数十秒かかることがあります"
+                        : currentJob.status === "PARSING"
+                          ? "ブックの大きさにより1分程度かかります"
+                          : "全件で数分かかります。この画面を閉じても取込は続きます"
+                    }
+                  />
+                  <div style={{ marginTop: 8 }}>
+                    <button type="button" className="danger" onClick={cancelJob} disabled={canceling}>
+                      取込を中止
+                    </button>
+                  </div>
+                </>
+              )}
             </>
+          )}
+          {currentJob.status === "CANCELED" && (
+            <div>
+              取込を中止しました{currentJob.cancelRequestedBy && `（${currentJob.cancelRequestedBy}）`}。商品データは取込前の状態のままです。
+            </div>
           )}
           {currentJob.status === "DONE" && (
             <div>
@@ -448,7 +503,9 @@ export function ExcelImport() {
               <td>{j.bookType ?? "-"}</td>
               <td>{MODE_LABEL[j.mode]}</td>
               <td>
-                <span className={`badge ${j.status === "DONE" ? "green" : j.status === "ERROR" ? "red" : "gray"}`}>
+                <span
+                  className={`badge ${j.status === "DONE" ? "green" : j.status === "ERROR" ? "red" : j.status === "CANCELED" ? "amber" : "gray"}`}
+                >
                   {STATUS_LABEL[j.status]}
                 </span>{" "}
                 {j.status === "DONE" && (

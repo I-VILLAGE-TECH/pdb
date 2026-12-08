@@ -1,6 +1,8 @@
 // Excelインポートのジョブ実行と進捗管理
 // 差分更新: 商品コードでupsert（ファイルに無い既存商品はそのまま）
 // 全入れ替え: upsert後、対象種別のうちファイルに無い既存商品を論理削除
+// 中止: 書き込みは全体を1つのトランザクションで行い、中止(画面の［中止］)や異常終了のときは取込前の状態に戻す。
+//       商品ごとにセーブポイントを置き、1商品の失敗はその商品だけ戻してエラーに記録し、次の商品へ進む(従来どおり)
 //
 // 実行場所は環境で切り替える（documents/03_設計/01_全体/06_連携エンジン・インフラ設計.md）
 // - ローカル/Docker: 同じプロセスの中でバックグラウンド実行（進捗はメモリ優先＋DB）
@@ -32,7 +34,7 @@ export type ImportJob = {
   fileName: string;
   bookType?: "PL" | "CF";
   mode: ImportMode;
-  status: "QUEUED" | "PARSING" | "RUNNING" | "DONE" | "ERROR";
+  status: "QUEUED" | "PARSING" | "RUNNING" | "DONE" | "ERROR" | "CANCELED";
   total: number;
   processed: number;
   created: number;
@@ -43,6 +45,8 @@ export type ImportJob = {
   finishedAt?: string;
   triggeredBy: string;
   masterReview?: MasterReview;
+  cancelRequestedAt?: string;
+  cancelRequestedBy?: string;
 };
 
 const jobs = new Map<string, ImportJob>();
@@ -86,6 +90,8 @@ function rowToJob(row: {
   startedAt: Date;
   finishedAt: Date | null;
   masterReview: unknown;
+  cancelRequestedAt?: Date | null;
+  cancelRequestedBy?: string | null;
 }): ImportJob {
   return {
     id: row.id,
@@ -103,6 +109,8 @@ function rowToJob(row: {
     finishedAt: row.finishedAt?.toISOString(),
     triggeredBy: row.triggeredBy,
     masterReview: (row.masterReview as MasterReview | null) ?? undefined,
+    cancelRequestedAt: row.cancelRequestedAt?.toISOString(),
+    cancelRequestedBy: row.cancelRequestedBy ?? undefined,
   };
 }
 
@@ -217,21 +225,71 @@ function clean(obj: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 }
 
+// 中止の依頼があったときに投げる(トランザクションを巻き戻すため)
+class ImportCanceled extends Error {}
+
+// 中止の依頼を確かめる間隔(商品数)。Cloud Run ジョブは別プロセスなので DB の列を見る
+const CANCEL_CHECK_EVERY = 50;
+
+async function cancelRequested(job: ImportJob): Promise<boolean> {
+  if (job.cancelRequestedAt) return true;
+  const row = await prisma.importJob.findUnique({
+    where: { id: job.id },
+    select: { cancelRequestedAt: true, cancelRequestedBy: true },
+  });
+  if (!row?.cancelRequestedAt) return false;
+  job.cancelRequestedAt = row.cancelRequestedAt.toISOString();
+  job.cancelRequestedBy = row.cancelRequestedBy ?? undefined;
+  return true;
+}
+
+async function throwIfCanceled(job: ImportJob): Promise<void> {
+  if (await cancelRequested(job)) throw new ImportCanceled();
+}
+
+// トランザクションの上限時間。Cloud Run ジョブのタスクタイムアウト(30分)に合わせる
+const TX_TIMEOUT_MS = 30 * 60 * 1000;
+
 async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
   const { bookType, products, makers } = extractWorkbook(buffer);
   job.bookType = bookType;
   job.total = products.length;
+  await throwIfCanceled(job); // 解析中に中止された
   job.status = "RUNNING";
   await persistJob(job);
 
+  const newMakers = await prisma.$transaction(
+    (tx) => writeProducts(tx, job, bookType, products, makers),
+    { timeout: TX_TIMEOUT_MS, maxWait: 60 * 1000 }
+  );
+
+  job.masterReview = { values: await findMissingMasterValues(products), newMakers };
+
+  job.status = "DONE";
+  job.finishedAt = new Date().toISOString();
+  await persistJob(job);
+  jobs.delete(job.id); // 以後はDBの履歴を参照
+}
+
+type Tx = Prisma.TransactionClient;
+type Extracted = ReturnType<typeof extractWorkbook>;
+
+// 取込の書き込み本体(トランザクションの中で実行する)。新しく作ったメーカーを返す
+async function writeProducts(
+  tx: Tx,
+  job: ImportJob,
+  bookType: Extracted["bookType"],
+  products: Extracted["products"],
+  makers: Extracted["makers"]
+): Promise<MasterReview["newMakers"]> {
   // メーカー（既存は上書きしない: 運用で編集した名称を守る）。新しく作ったものはマスタ確認に載せる
   const makerMap = new Map<string, number>();
   const knownMakerCodes = new Set(
-    (await prisma.maker.findMany({ select: { makerCode: true } })).map((m) => m.makerCode)
+    (await tx.maker.findMany({ select: { makerCode: true } })).map((m) => m.makerCode)
   );
   const newMakers: MasterReview["newMakers"] = [];
   for (const m of makers) {
-    const maker = await prisma.maker.upsert({
+    const maker = await tx.maker.upsert({
       where: { makerCode: m.makerCode },
       create: { makerCode: m.makerCode, nameJp: m.nameJp, nameEn: m.nameEn, imgFolder: m.imgFolder },
       update: {},
@@ -242,15 +300,17 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
     }
   }
 
-  const channels = await prisma.channel.findMany();
+  const channels = await tx.channel.findMany();
   const channelByCode = new Map(channels.map((c) => [c.code, c.id]));
   const existingCodes = new Set(
     (
-      await prisma.product.findMany({ select: { productCode: true } })
+      await tx.product.findMany({ select: { productCode: true } })
     ).map((p) => p.productCode)
   );
 
   for (const p of products) {
+    if (job.processed % CANCEL_CHECK_EVERY === 0) await throwIfCanceled(job);
+    await tx.$executeRawUnsafe("SAVEPOINT import_product");
     try {
       const {
         makerCode,
@@ -273,7 +333,7 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
       }) as unknown as Prisma.ProductUncheckedCreateInput;
 
       const isNew = !existingCodes.has(p.productCode);
-      const product = await prisma.product.upsert({
+      const product = await tx.product.upsert({
         where: { productCode: p.productCode },
         create: data,
         update: data,
@@ -281,7 +341,7 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
 
       if (lightingAttrs) {
         const attrs = clean(lightingAttrs) as Prisma.ProductLightingAttrsUncheckedCreateInput;
-        await prisma.productLightingAttrs.upsert({
+        await tx.productLightingAttrs.upsert({
           where: { productId: product.id },
           create: { ...attrs, productId: product.id },
           update: attrs,
@@ -289,16 +349,16 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
       }
       if (fanAttrs) {
         const attrs = clean(fanAttrs) as Prisma.ProductFanAttrsUncheckedCreateInput;
-        await prisma.productFanAttrs.upsert({
+        await tx.productFanAttrs.upsert({
           where: { productId: product.id },
           create: { ...attrs, productId: product.id },
           update: attrs,
         });
       }
 
-      await prisma.productImage.deleteMany({ where: { productId: product.id } });
+      await tx.productImage.deleteMany({ where: { productId: product.id } });
       if (images.length > 0) {
-        await prisma.productImage.createMany({
+        await tx.productImage.createMany({
           data: images.map((img) => ({
             ...(clean(img) as Prisma.ProductImageCreateManyInput),
             productId: product.id,
@@ -307,7 +367,7 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
       }
 
       // シートから消えた行(SKU)は削除する(残すとバリエーションCSVに旧行が出る・枝番の一意制約に当たる)
-      await prisma.productVariation.deleteMany({
+      await tx.productVariation.deleteMany({
         where: {
           productId: product.id,
           skuCode: { notIn: variations.map((v) => v.skuCode as string) },
@@ -315,7 +375,7 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
       });
       for (const v of variations) {
         const vData = clean(v) as Prisma.ProductVariationUncheckedCreateInput;
-        await prisma.productVariation.upsert({
+        await tx.productVariation.upsert({
           where: { skuCode: v.skuCode as string },
           create: { ...vData, productId: product.id },
           update: { ...vData, productId: product.id },
@@ -323,16 +383,16 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
       }
 
       // 台帳の行の生セル(楽天 GAS の移植等が使う)は取込のたびに作り直す
-      await prisma.ledgerRow.deleteMany({ where: { productId: product.id } });
+      await tx.ledgerRow.deleteMany({ where: { productId: product.id } });
       if (ledgerRows.length > 0) {
-        await prisma.ledgerRow.createMany({
+        await tx.ledgerRow.createMany({
           data: ledgerRows.map((r) => ({ ...r, cells: JSON.stringify(r.cells), productId: product.id })),
         });
       }
 
-      await prisma.setComponent.deleteMany({ where: { setProductId: product.id } });
+      await tx.setComponent.deleteMany({ where: { setProductId: product.id } });
       if (setComponents.length > 0) {
-        await prisma.setComponent.createMany({
+        await tx.setComponent.createMany({
           data: setComponents.map((c, i) => ({
             ...(clean(c) as Prisma.SetComponentCreateManyInput),
             setProductId: product.id,
@@ -344,16 +404,19 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
       for (const cp of channelPrices) {
         const channelId = channelByCode.get(cp.channelCode);
         if (!channelId) continue;
-        await prisma.productChannelPrice.upsert({
+        await tx.productChannelPrice.upsert({
           where: { productId_channelId: { productId: product.id, channelId } },
           create: { productId: product.id, channelId, price: cp.price },
           update: { price: cp.price },
         });
       }
 
+      await tx.$executeRawUnsafe("RELEASE SAVEPOINT import_product");
       if (isNew) job.created++;
       else job.updated++;
     } catch (e) {
+      // この商品の書き込みだけ戻す(戻さないとトランザクション全体が使えなくなる)
+      await tx.$executeRawUnsafe("ROLLBACK TO SAVEPOINT import_product");
       const message = e instanceof Error ? (e.message.split("\n").pop() ?? e.message) : String(e);
       job.errors.push(`${p.productCode}: ${message}`);
     }
@@ -365,7 +428,7 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
   // PLブックにもシーリングファン区分の商品があるため、カテゴリではなく商品コード形式(ブック)で範囲を決める
   if (job.mode === "replace") {
     const importedCodes = new Set(products.map((p) => p.productCode));
-    const live = await prisma.product.findMany({
+    const live = await tx.product.findMany({
       where: { deletedAt: null },
       select: { id: true, productCode: true },
     });
@@ -373,19 +436,15 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
       .filter((p) => isPlBookCode(p.productCode) === (bookType === "PL"))
       .filter((p) => !importedCodes.has(p.productCode))
       .map((p) => p.id);
-    const result = await prisma.product.updateMany({
+    const result = await tx.product.updateMany({
       where: { id: { in: staleIds } },
       data: { deletedAt: new Date() },
     });
     job.softDeleted = result.count;
   }
 
-  job.masterReview = { values: await findMissingMasterValues(products), newMakers };
-
-  job.status = "DONE";
-  job.finishedAt = new Date().toISOString();
-  await persistJob(job);
-  jobs.delete(job.id); // 以後はDBの履歴を参照
+  await throwIfCanceled(job); // 最後の確認(ここを過ぎるとコミットする)
+  return newMakers;
 }
 
 // ストレージ上のアップロード済みブックの置き場所(Cloud Run ジョブが読む)
@@ -394,8 +453,17 @@ function uploadKey(jobId: string): string {
 }
 
 async function failJob(job: ImportJob, e: unknown): Promise<void> {
-  job.status = "ERROR";
-  job.errors.push(e instanceof Error ? e.message : String(e));
+  if (e instanceof ImportCanceled) {
+    // 書き込みはトランザクションごと戻っている。件数も取込前の状態に合わせて0に戻す
+    job.status = "CANCELED";
+    job.created = 0;
+    job.updated = 0;
+    job.softDeleted = 0;
+    job.errors = [];
+  } else {
+    job.status = "ERROR";
+    job.errors.push(e instanceof Error ? e.message : String(e));
+  }
   job.finishedAt = new Date().toISOString();
   await persistJob(job);
   jobs.delete(job.id);
@@ -466,11 +534,45 @@ export async function startImportJob(
   return job;
 }
 
+// 取込の中止を依頼する。実行中の取込は次の確認(50商品ごと)で止まり、書き込みをすべて戻して CANCELED になる。
+// Cloud Run ジョブの起動待ち(QUEUED)なら、その場で CANCELED にする(起動したジョブは何もせずに終わる)
+export async function requestCancel(jobId: string, requestedBy: string): Promise<ImportJob> {
+  const job = await getJob(jobId);
+  if (!job) throw Object.assign(new Error("ジョブが見つかりません"), { status: 404 });
+  if (!ACTIVE.has(job.status)) {
+    throw Object.assign(new Error("この取込は既に終わっているため中止できません"), { status: 409 });
+  }
+  const now = new Date();
+  await prisma.importJob.update({
+    where: { id: jobId },
+    data: { cancelRequestedAt: now, cancelRequestedBy: requestedBy },
+  });
+  job.cancelRequestedAt = now.toISOString();
+  job.cancelRequestedBy = requestedBy;
+
+  if (job.status === "QUEUED" && !jobs.has(jobId)) {
+    const res = await prisma.importJob.updateMany({
+      where: { id: jobId, status: "QUEUED" },
+      data: { status: "CANCELED", finishedAt: now },
+    });
+    if (res.count > 0) {
+      job.status = "CANCELED";
+      job.finishedAt = now.toISOString();
+    }
+  }
+  return job;
+}
+
 // Cloud Run ジョブ(scripts/run-import-job.ts)の本体: DBのジョブ行とストレージのブックから取込を実行する
 export async function runImportJobById(jobId: string): Promise<ImportJob> {
   const row = await prisma.importJob.findUnique({ where: { id: jobId } });
   if (!row) throw new Error(`取込ジョブが見つかりません: ${jobId}`);
   const job = rowToJob(row);
+  if (job.status === "CANCELED") {
+    // 起動を待つ間に中止された
+    await removeFile(uploadKey(job.id));
+    return job;
+  }
   if (job.status !== "QUEUED") throw new Error(`取込ジョブが待機中ではありません: ${jobId} (${job.status})`);
   jobs.set(job.id, job);
   try {

@@ -7,6 +7,7 @@ import {
   getJob,
   listJobs,
   markMasterReviewed,
+  requestCancel,
   startImportJob,
   withPendingReview,
 } from "../lib/importJobs.js";
@@ -51,6 +52,15 @@ importsRouter.get("/:id", async (req, res, next) => {
     const job = await getJob(req.params.id);
     if (!job) return res.status(404).json({ error: "ジョブが見つかりません" });
     res.json((await withPendingReview([job]))[0]);
+  } catch (e) {
+    next(e);
+  }
+});
+
+// 取込の中止(実行中・起動待ちのみ)。書き込みはすべて取込前の状態に戻る
+importsRouter.post("/:id/cancel", async (req, res, next) => {
+  try {
+    res.json(await requestCancel(req.params.id, req.user!.name));
   } catch (e) {
     next(e);
   }
