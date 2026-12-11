@@ -20,6 +20,31 @@ const Shot = ({ src, alt, small }: { src: string; alt: string; small?: boolean }
 // 画像の赤い番号と対応させる番号
 const N = ({ n }: { n: number }) => <span className="manual-num">{n}</span>;
 
+// 型番の図解(スライド形式のカード)。parts は [記号, 名前, 色の種類]。色の種類が無いものは区切り(-)
+type CodePart = [string, string?, ("maker" | "seq" | "branch" | "mount" | "color" | "var" | "series" | "genre")?];
+const CodeParts = ({ parts }: { parts: CodePart[] }) => (
+  <div className="code-parts">
+    {parts.map(([text, label, kind], i) =>
+      kind ? (
+        <div key={i} className={`code-part ${kind}`}>
+          <span className="code-part-text">{text}</span>
+          <span className="code-part-label">{label}</span>
+        </div>
+      ) : (
+        <span key={i} className="code-part-sep">{text}</span>
+      ),
+    )}
+  </div>
+);
+
+const Card = ({ tag, title, children }: { tag: string; title: string; children: React.ReactNode }) => (
+  <div className="manual-card">
+    <div className="manual-card-tag">{tag}</div>
+    <div className="manual-card-title">{title}</div>
+    {children}
+  </div>
+);
+
 const SECTIONS: Section[] = [
   {
     id: "intro",
@@ -161,8 +186,65 @@ const SECTIONS: Section[] = [
           <li><N n={2} />「＋ バリエーション追加」でバリエーション(SKU)を追加します。</li>
           <li><N n={3} />在庫数はこの欄で変更します。</li>
           <li>画面の下の方で、商品画像のアップロードもできます。</li>
-          <li>商品一覧の「＋ 商品登録」で新しい商品を登録できます。登録すると代表のSKUが自動で作られます。</li>
+          <li>商品一覧の「＋ 商品登録」で新しい商品を登録できます。登録すると代表のSKUが自動で作られます(ペンダントライト形式は 型番＋V01、シーリングファン形式は 型番＋v1)。</li>
         </ul>
+        <h4>型番の付け方(商品登録)</h4>
+        <p>
+          商品登録のいちばん上「型番を決める項目」を入れると、台帳と同じ規則で型番が決まります。台帳に無い形の型番は「型番を手入力する」で入れます。
+        </p>
+        <Card tag="ペンダントライト(PL)" title="型番は6つの部品でできています">
+          <CodeParts
+            parts={[
+              ["OD", "メーカーID", "maker"],
+              ["-"],
+              ["008", "通番", "seq"],
+              ["0", "枝番", "branch"],
+              ["D", "取付方法", "mount"],
+              ["-"],
+              ["CL", "カラー", "color"],
+              ["V01", "SKU", "var"],
+            ]}
+          />
+          <div className="manual-chips">
+            <span>E 簡易</span><span>W 電気工事</span><span>D ダクトレール</span><span>B 直付・埋込</span>
+          </div>
+        </Card>
+        <Card tag="ペンダントライト(PL)" title="番号は、登録する商品の種類で決まります">
+          <div className="manual-steps">
+            <div><b>新しいシリーズ</b><span>通番＋1・枝番0</span><code>OD-008 → OD-009</code></div>
+            <div><b>同じシリーズの別モデル</b><span>枝番＋1</span><code>OD-0080 → OD-0081</code></div>
+            <div><b>色違い・取付方法違い</b><span>記号だけ変える</span><code>OD-0080D-CL<br />→ OD-0080W-GY</code></div>
+            <div><b>電球違い(子バリエーション)</b><span>詳細画面で追加</span><code>…CLV01 → …CLV02</code></div>
+          </div>
+        </Card>
+        <Card tag="シーリングファン(CF)" title="型番は4つの部品でできています">
+          <CodeParts
+            parts={[
+              ["O", "メーカー", "maker"],
+              ["C", "シリーズ", "series"],
+              ["B", "ジャンル", "genre"],
+              ["039", "通番", "seq"],
+              ["v1", "SKU", "var"],
+            ]}
+          />
+          <div className="manual-chips">
+            <span>F 単体ファン</span><span>E 単体ファンライト</span><span>C 組み合わせファン</span>
+            <span>B 組み合わせファンライト</span><span>L ライト単体</span><span>O その他</span>
+          </div>
+        </Card>
+        <Card tag="シーリングファン(CF)" title="通番は「メーカー×シリーズ」の中で、ジャンルをまたいで続きます">
+          <div className="manual-flow">
+            <code>OCC026</code>→<code>OCF027</code>→<code>OCL031</code>→<code>OCO033</code>→<code>OCB039</code>→<code className="next">OC□040</code>
+          </div>
+        </Card>
+        <Card tag="共通" title="覚えておくこと">
+          <ul>
+            <li>削除した番号も使用済み。同じ番号は二度と付きません(同時に登録しても重なりません)</li>
+            <li>自動で付くのは商品登録の画面だけ(シートの行追加・Excel取込は入れた型番のまま)</li>
+            <li>新規登録の商品種別はペンダントライト(PL)とシーリングファン(CF)の2つで、形式は種別で決まります。2文字・1文字の記号を持つメーカー(オーデリック等)は種別に合う方を選ぶ</li>
+            <li>通番が 999 を超えると自動で付けられません。型番の変更は管理者のみ</li>
+          </ul>
+        </Card>
         <h4>シーリングファンの状態</h4>
         <p>
           シーリングファンの状態は、台帳 C 列「入荷予定」と同じ値から選びます(詳細の「編集」と商品登録の「ステータス」)。

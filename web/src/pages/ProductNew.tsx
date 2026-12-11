@@ -15,9 +15,6 @@ const PRODUCT_SECTIONS: Array<{ title: string; fields: Field[] }> = [
   {
     title: "基本情報",
     fields: [
-      { key: "seriesCode", label: "シリーズコード" },
-      { key: "genreCode", label: "ジャンルコード" },
-      { key: "seqNo", label: "通番", type: "number" },
       { key: "summary", label: "商品概要" },
       { key: "modelNumber", label: "本体型番" },
       { key: "combinationModel", label: "組み合わせ型番" },
@@ -59,7 +56,6 @@ const PRODUCT_SECTIONS: Array<{ title: string; fields: Field[] }> = [
       { key: "countryOfOrigin", label: "生産国" },
       { key: "goodDesignYear", label: "GoodDesign受賞年", type: "number" },
       { key: "bodyColor", label: "本体カラー（PLはメーカー独自のカラー名）", master: "body_color" },
-      { key: "colorCode", label: "型番用カラー（PL）", master: "color_code" },
       { key: "colorCategory", label: "カテゴリ（カラー）（PL）", master: "color_category" },
     ],
   },
@@ -89,7 +85,6 @@ const PRODUCT_SECTIONS: Array<{ title: string; fields: Field[] }> = [
 ];
 
 const LIGHTING_FIELDS: Field[] = [
-  { key: "installationCode", label: "取付方法コード(E/W/D/B)" },
   { key: "installationType", label: "取付タイプ", master: "installation_type" },
   { key: "bulbType", label: "電球タブ（非調光/調光…）" },
   { key: "bulbKind", label: "電球種類（LED/白熱球）" },
@@ -174,6 +169,28 @@ function toPayload(fields: Field[], state: FormState): Record<string, unknown> {
   return out;
 }
 
+// 型番の採番(サーバーの lib/productCode.ts と同じ区分)
+type CodeProposal = { productCode: string; skuCode: string; seqNo: number; branchNo: number | null };
+const PL_MODES = [
+  { value: "NEW_SERIES", label: "新しいシリーズ（通番を＋1）" },
+  { value: "NEW_MODEL", label: "同じシリーズの別モデル（サイズ・灯数違い。枝番を＋1）" },
+  { value: "VARIANT", label: "色違い・取付方法違い（通番・枝番はそのまま）" },
+];
+const PL_MOUNT_OPTIONS = [
+  { value: "E", label: "E 簡易" },
+  { value: "W", label: "W 電気工事" },
+  { value: "D", label: "D ダクトレール" },
+  { value: "B", label: "B 直付・埋込" },
+];
+const CF_GENRE_OPTIONS = [
+  { value: "F", label: "F 単体シーリングファン" },
+  { value: "E", label: "E 単体シーリングファンライト（一体型）" },
+  { value: "C", label: "C 組み合わせシーリングファン" },
+  { value: "B", label: "B 組み合わせシーリングファンライト" },
+  { value: "L", label: "L ライト単体" },
+  { value: "O", label: "O その他（延長パイプなど）" },
+];
+
 export function ProductNew() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -184,7 +201,7 @@ export function ProductNew() {
 
   const [head, setHead] = useState({
     productCode: "",
-    category: params.get("category") ?? "PENDANT_LIGHT",
+    category: params.get("category") === "CEILING_FAN" ? "CEILING_FAN" : "PENDANT_LIGHT",
     productKind: "SINGLE",
     name: "",
     makerId: "",
@@ -194,6 +211,50 @@ export function ProductNew() {
   const [form, setForm] = useState<FormState>(() => initState(allProductFields));
   const [lighting, setLighting] = useState<FormState>(() => initState(LIGHTING_FIELDS));
   const [fan, setFan] = useState<FormState>(() => initState(FAN_FIELDS));
+
+  // 型番は「型番を決める項目」を入れると自動で決まる(サーバーで採番)。台帳に無い形の型番だけ手で入れる
+  // 形式は商品種別で決まる(シーリングファンは CF、ペンダントライトは PL)
+  const scheme: "PL" | "CF" = head.category === "CEILING_FAN" ? "CF" : "PL";
+  const [manualCode, setManualCode] = useState(false);
+  const [plNum, setPlNum] = useState({ mode: "NEW_SERIES", baseCode: "", mount: "E", color: "" });
+  const [cfNum, setCfNum] = useState({ series: "", genre: "F" });
+  const [proposal, setProposal] = useState<CodeProposal | null>(null);
+  const [proposalError, setProposalError] = useState("");
+
+  function numberingPayload() {
+    const makerId = head.makerId ? Number(head.makerId) : undefined;
+    return scheme === "PL"
+      ? { scheme, makerId, mode: plNum.mode, baseCode: plNum.mode === "NEW_SERIES" ? null : plNum.baseCode, mount: plNum.mount, color: plNum.color.toUpperCase() }
+      : { scheme, makerId, series: cfNum.series.toUpperCase(), genre: cfNum.genre };
+  }
+
+  // 型番を決める項目がそろっているか(そろうまでは候補を出さない)
+  const numberingReady =
+    !!head.makerId &&
+    (scheme === "PL"
+      ? !!plNum.color.trim() && (plNum.mode === "NEW_SERIES" || !!plNum.baseCode.trim())
+      : /^[A-Za-z]$/.test(cfNum.series));
+
+  // 項目を入れたら型番の候補を出す(入力の途中で何度も呼ばないよう少し待つ)
+  useEffect(() => {
+    setProposal(null);
+    setProposalError("");
+    if (manualCode || !numberingReady) return;
+    const t = setTimeout(() => {
+      api<CodeProposal>("/api/products/code-proposal", { method: "POST", body: JSON.stringify(numberingPayload()) })
+        .then(setProposal)
+        .catch((err) => setProposalError(err instanceof Error ? err.message : String(err)));
+    }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manualCode, numberingReady, scheme, head.makerId, plNum, cfNum]);
+
+  // 型番を決める項目は、商品の項目としても保存する(台帳の同じ列)
+  function codeFieldsPayload(): Record<string, unknown> {
+    return scheme === "PL"
+      ? { colorCode: plNum.color.trim().toUpperCase() || null, genreCode: plNum.mount }
+      : { seriesCode: cfNum.series.trim().toUpperCase() || null, genreCode: cfNum.genre };
+  }
 
   const isLighting = head.category === "PENDANT_LIGHT" || head.category === "CEILING_LIGHT";
   const isFan = head.category === "CEILING_FAN";
@@ -266,8 +327,15 @@ export function ProductNew() {
     setSaving(true);
     setError("");
     try {
+      // 自動のときは登録の時点でもう一度採番する(その間にほかの人が登録していても重ならない)
+      const useNumbering = !manualCode;
+      if (useNumbering && !proposal) {
+        throw new Error(proposalError || "型番を決める項目(メーカー・" + (scheme === "PL" ? "型番用カラーなど" : "シリーズ記号など") + ")を入れてください");
+      }
+      if (!useNumbering && !head.productCode.trim()) throw new Error("型番を入れてください");
       const payload: Record<string, unknown> = {
-        productCode: head.productCode,
+        ...(useNumbering ? { numbering: numberingPayload() } : { productCode: head.productCode.trim() }),
+        ...codeFieldsPayload(),
         category: head.category,
         productKind: head.productKind,
         name: head.name,
@@ -275,12 +343,15 @@ export function ProductNew() {
         status: head.status,
         ...toPayload(allProductFields, form),
       };
-      if (isLighting) payload.lightingAttrs = toPayload(LIGHTING_FIELDS, lighting);
+      if (isLighting) payload.lightingAttrs = { ...toPayload(LIGHTING_FIELDS, lighting), installationCode: plNum.mount };
       if (isFan) payload.fanAttrs = toPayload(FAN_FIELDS, fan);
-      const created = await api<{ id: number }>("/api/products", {
+      const created = await api<{ id: number; productCode: string }>("/api/products", {
         method: "POST",
         body: JSON.stringify(payload),
       });
+      if (useNumbering && created.productCode !== proposal?.productCode) {
+        window.alert(`入力中にほかの商品が登録されたため、型番は ${created.productCode} で登録しました。`);
+      }
       navigate(`/products/${created.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -300,30 +371,125 @@ export function ProductNew() {
       {error && <div className="error">{error}</div>}
       <form onSubmit={submit}>
         <div className="panel">
-          <h3 style={{ marginTop: 0 }}>商品識別 *</h3>
+          <h3 style={{ marginTop: 0 }}>型番を決める項目 *</h3>
           <div className="form-grid">
             <div>
-              <label>商品コード *</label>
-              <input
-                required
-                value={head.productCode}
-                onChange={(e) => setHead({ ...head, productCode: e.target.value })}
-                placeholder="例: IAE001 / OD-0010E-CL"
-              />
+              <label>商品種別 *</label>
+              <select value={head.category} onChange={(e) => setHead({ ...head, category: e.target.value })}>
+                {Object.entries(CATEGORY_LABEL)
+                  .filter(([k]) => k === "PENDANT_LIGHT" || k === "CEILING_FAN") // 新規登録はペンダントライトとシーリングファンだけ
+                  .map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
+              </select>
             </div>
             <div>
-              <label>商品種別 *</label>
-              <select
-                value={head.category}
-                onChange={(e) => setHead({ ...head, category: e.target.value })}
-              >
-                {Object.entries(CATEGORY_LABEL).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
+              <label>メーカー *</label>
+              <select value={head.makerId} onChange={(e) => setHead({ ...head, makerId: e.target.value })}>
+                <option value="">未選択</option>
+                {makers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.nameJp}（{m.makerCode}）
                   </option>
                 ))}
               </select>
             </div>
+            {scheme === "PL" ? (
+              <>
+                <div style={{ gridColumn: "span 2" }}>
+                  <label>登録の種類</label>
+                  <select value={plNum.mode} onChange={(e) => setPlNum({ ...plNum, mode: e.target.value })}>
+                    {PL_MODES.map((m) => (
+                      <option key={m.value} value={m.value}>{m.label}</option>
+                    ))}
+                  </select>
+                </div>
+                {plNum.mode !== "NEW_SERIES" && (
+                  <div>
+                    <label>元にする型番（同じシリーズ）*</label>
+                    <input value={plNum.baseCode} placeholder="例: OD-0080D-CL" onChange={(e) => setPlNum({ ...plNum, baseCode: e.target.value })} />
+                  </div>
+                )}
+                <div>
+                  <label>取付方法</label>
+                  <select value={plNum.mount} onChange={(e) => setPlNum({ ...plNum, mount: e.target.value })}>
+                    {PL_MOUNT_OPTIONS.map((m) => (
+                      <option key={m.value} value={m.value}>{m.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label>型番用カラー *</label>
+                  <input value={plNum.color} list="master-colorCode-num" placeholder="例: WH" onChange={(e) => setPlNum({ ...plNum, color: e.target.value })} />
+                  <datalist id="master-colorCode-num">
+                    {(masterValues["color_code"] ?? []).map((v) => (
+                      <option key={v} value={v} />
+                    ))}
+                  </datalist>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label>シリーズ記号（英字1文字）*</label>
+                  <input value={cfNum.series} maxLength={1} placeholder="例: C" onChange={(e) => setCfNum({ ...cfNum, series: e.target.value })} />
+                </div>
+                <div style={{ gridColumn: "span 2" }}>
+                  <label>ジャンル</label>
+                  <select value={cfNum.genre} onChange={(e) => setCfNum({ ...cfNum, genre: e.target.value })}>
+                    {CF_GENRE_OPTIONS.map((g) => (
+                      <option key={g.value} value={g.value}>{g.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+            {(() => {
+              // PL・CF で別の記号を持つメーカー(オーデリック OD/O など)は、種別に合う方を選ぶ
+              const m = makers.find((x) => String(x.id) === head.makerId);
+              const wrong =
+                m && makers.some((x) => x.id !== m.id && x.nameJp === m.nameJp) &&
+                (scheme === "PL" ? m.makerCode.length !== 2 : m.makerCode.length !== 1);
+              return wrong ? (
+                <div style={{ gridColumn: "1 / -1" }} className="error">
+                  {scheme === "PL" ? "ペンダントライトでは2文字" : "シーリングファンでは1文字"}の記号のメーカーを選んでください（今は {m.nameJp}（{m.makerCode}））
+                </div>
+              ) : null;
+            })()}
+          </div>
+          <div className="code-result">
+            <div>
+              <div className="muted">型番</div>
+              {manualCode ? (
+                <input
+                  required
+                  value={head.productCode}
+                  onChange={(e) => setHead({ ...head, productCode: e.target.value })}
+                  placeholder="例: OD-0010E-CL / OCB039"
+                />
+              ) : (
+                <div className="code-result-value">{proposal?.productCode ?? "—"}</div>
+              )}
+            </div>
+            <div className="muted">
+              {manualCode
+                ? "入れた型番で登録します（使われている型番は登録できません）"
+                : proposalError
+                  ? <span className="error-text">{proposalError}</span>
+                  : proposal
+                    ? `代表SKU: ${proposal.skuCode}`
+                    : "上の項目を入れると型番が決まります"}
+            </div>
+            <label className="checkbox-filter" style={{ marginLeft: "auto" }}>
+              <input type="checkbox" checked={manualCode} onChange={(e) => setManualCode(e.target.checked)} />
+              型番を手入力する
+            </label>
+          </div>
+        </div>
+
+        <div className="panel">
+          <h3 style={{ marginTop: 0 }}>商品識別 *</h3>
+          <div className="form-grid">
             <div>
               <label>商品区分 *</label>
               <select
@@ -333,20 +499,6 @@ export function ProductNew() {
                 {Object.entries(KIND_LABEL).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label>メーカー</label>
-              <select
-                value={head.makerId}
-                onChange={(e) => setHead({ ...head, makerId: e.target.value })}
-              >
-                <option value="">未選択</option>
-                {makers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.nameJp}
                   </option>
                 ))}
               </select>
@@ -424,7 +576,7 @@ export function ProductNew() {
           <button type="button" onClick={cancel}>
             キャンセル
           </button>
-          <span className="muted">登録時に代表SKU（v1）が自動作成されます</span>
+          <span className="muted">登録時に代表SKU（PL 形式は V01、CF 形式は v1）が自動作成されます</span>
         </div>
       </form>
     </div>
