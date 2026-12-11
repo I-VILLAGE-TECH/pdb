@@ -9,6 +9,16 @@ import { contentTypeFor, removeFile, saveFile } from "../lib/storage.js";
 import { withImageUrls } from "../lib/imageAssets.js";
 import { ledgerFilterShape, ledgerFilterWhere } from "../lib/ledgerFilters.js";
 import { CF_ARRIVAL_VALUES, cfArrivalLabel, cfStatusFromArrival } from "../lib/cfArrival.js";
+import {
+  CF_GENRES,
+  NumberingError,
+  PL_MOUNTS,
+  proposeCode,
+  skuCodeOf,
+  usedCodePrefix,
+  type CodeProposal,
+  type Numbering,
+} from "../lib/productCode.js";
 
 export const productsRouter = Router();
 
@@ -490,8 +500,33 @@ const fanAttrsBody = z.object({
   fanGrade: z.string().nullish(),
 });
 
+// 採番の指定(型番を手で入れる代わりに送る)。メーカーは makerCode か makerId のどちらか
+const numberingBody = z.discriminatedUnion("scheme", [
+  z.object({
+    scheme: z.literal("PL"),
+    makerCode: z.string().optional(),
+    makerId: z.number().int().optional(),
+    mode: z.enum(["NEW_SERIES", "NEW_MODEL", "VARIANT"]),
+    baseCode: z.string().nullish(),
+    // 一括登録で、同じ依頼の前の行で採番した型番を元にするとき(0 始まりの行番号)
+    baseRef: z.number().int().min(0).nullish(),
+    mount: z.enum(PL_MOUNTS),
+    color: z.string().min(1),
+  }),
+  z.object({
+    scheme: z.literal("CF"),
+    makerCode: z.string().optional(),
+    makerId: z.number().int().optional(),
+    series: z.string().min(1),
+    genre: z.enum(CF_GENRES),
+  }),
+]);
+type NumberingInput = z.infer<typeof numberingBody>;
+
 const productBody = z.object({
-  productCode: z.string().min(1),
+  // 型番。numbering を送るときは省略する(サーバーで採番する)
+  productCode: z.string().min(1).optional(),
+  numbering: numberingBody.optional(),
   category: categoryEnum,
   productKind: kindEnum.default("SINGLE"),
   name: z.string().min(1),
@@ -556,6 +591,122 @@ const productBody = z.object({
   fanAttrs: fanAttrsBody.optional(),
 });
 
+// ---- 型番の採番 ----
+
+// 採番は同時に1件ずつ(2人が同時に登録しても同じ番号にならないよう、トランザクションの間ロックする)
+const NUMBERING_LOCK_KEY = 7302611;
+
+type Tx = Prisma.TransactionClient;
+
+function httpError(message: string, status: number): Error {
+  return Object.assign(new Error(message), { status });
+}
+
+async function resolveNumbering(db: Tx | typeof prisma, n: NumberingInput, baseCode?: string | null): Promise<Numbering> {
+  let makerCode = n.makerCode?.trim();
+  if (!makerCode && n.makerId != null) {
+    makerCode = (await db.maker.findUnique({ where: { id: n.makerId }, select: { makerCode: true } }))?.makerCode;
+  }
+  if (!makerCode) throw new NumberingError("メーカーを選んでください");
+  if (n.scheme === "PL") {
+    return { scheme: "PL", makerCode, mode: n.mode, baseCode: baseCode ?? n.baseCode, mount: n.mount, color: n.color };
+  }
+  return { scheme: "CF", makerCode, series: n.series, genre: n.genre };
+}
+
+/** 使用済みの型番(論理削除した商品も含む。番号は再利用しない) */
+async function usedCodes(db: Tx | typeof prisma, req: Numbering): Promise<string[]> {
+  const rows = await db.product.findMany({
+    where: { productCode: { startsWith: usedCodePrefix(req).toUpperCase() } },
+    select: { productCode: true },
+  });
+  return rows.map((r) => r.productCode);
+}
+
+/** ロックを取ってから候補を作る(登録と同じトランザクションの中で呼ぶ) */
+async function assignCode(tx: Tx, n: NumberingInput, baseCode?: string | null): Promise<CodeProposal & { makerId: number | null }> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(${NUMBERING_LOCK_KEY})::text`;
+  const req = await resolveNumbering(tx, n, baseCode);
+  const proposal = proposeCode(req, await usedCodes(tx, req));
+  const maker = await tx.maker.findUnique({ where: { makerCode: req.makerCode.toUpperCase() }, select: { id: true } });
+  return { ...proposal, makerId: maker?.id ?? null };
+}
+
+/** 型番の重複(一意制約違反)を、画面で分かる 409 にする */
+function duplicateCodeError(e: unknown, code: string | undefined): unknown {
+  if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    return httpError(`型番 ${code ?? ""} はすでに使われています(削除した商品を含む)`, 409);
+  }
+  return e;
+}
+
+type CreateInput = Omit<z.infer<typeof productBody>, "numbering" | "productCode"> & { productCode?: string };
+
+/** 商品を1件登録する。numbering があれば採番し、無ければ productCode をそのまま使う */
+async function createProduct(
+  input: CreateInput,
+  numbering: NumberingInput | undefined,
+  baseCode?: string | null
+) {
+  const { lightingAttrs, fanAttrs, releaseDate, ...rest } = input;
+  return prisma.$transaction(async (tx) => {
+    let productCode = rest.productCode?.trim().toUpperCase();
+    let skuCode: string;
+    let codeFields: Record<string, unknown> = {};
+    if (numbering) {
+      const a = await assignCode(tx, numbering, baseCode);
+      productCode = a.productCode;
+      skuCode = a.skuCode;
+      codeFields = { ...a.fields, ...(rest.makerId == null && a.makerId != null && { makerId: a.makerId }) };
+    } else {
+      if (!productCode) throw httpError("型番を入れるか、自動で付けるを選んでください", 400);
+      skuCode = skuCodeOf(productCode, 1);
+    }
+    const body = withCfStatus({ ...rest, ...codeFields, productCode }, rest.category, true);
+    try {
+      return await tx.product.create({
+        data: {
+          ...(body as Prisma.ProductUncheckedCreateInput),
+          releaseDate: releaseDate ? new Date(releaseDate) : null,
+          ...(lightingAttrs && { lightingAttrs: { create: lightingAttrs } }),
+          ...(fanAttrs && { fanAttrs: { create: fanAttrs } }),
+          variations: {
+            create: {
+              variationNo: 1,
+              skuCode,
+              isRepresentative: true,
+              price: body.totalPrice ?? body.sellingPrice ?? null,
+            },
+          },
+        },
+        include: { variations: true, lightingAttrs: true, fanAttrs: true },
+      });
+    } catch (e) {
+      throw duplicateCodeError(e, productCode);
+    }
+  });
+}
+
+// 型番の候補(保存はしない)。画面の「候補を出す」から呼ぶ。登録時はもう一度採番し直す
+productsRouter.post("/code-proposal", async (req, res, next) => {
+  try {
+    const n = numberingBody.parse(req.body);
+    const r = await resolveNumbering(prisma, n);
+    res.json(proposeCode(r, await usedCodes(prisma, r)));
+  } catch (e) {
+    next(e);
+  }
+});
+
+/** 型番は一度付けたら変えない(管理者だけは打ち間違いの直しなどで変えられる) */
+async function assertCodeUnchanged(req: Request, id: number, productCode: string | undefined) {
+  if (productCode === undefined) return;
+  const current = await prisma.product.findUnique({ where: { id }, select: { productCode: true } });
+  if (current && current.productCode !== productCode && req.user?.role !== "ADMIN") {
+    throw httpError("型番は変更できません(変更が必要な場合は管理者に依頼してください)", 403);
+  }
+}
+
 // CF の状態(status)は C 列「入荷予定」(statusNote)から決める(要望3)。画面から送られた status は使わない。
 // 更新で statusNote を送らないときは status も変えない(状態は C 列の値に合わせたまま)
 function withCfStatus<T extends { status?: string; statusNote?: string | null }>(
@@ -571,6 +722,8 @@ function withCfStatus<T extends { status?: string; statusNote?: string | null }>
 
 // 一括保存（スプレッドシートUI用）: id ありは更新、id なしは新規作成
 // 行ごとに結果を返す（1行の失敗で全体を止めない）
+// 新規行は productCode を入れるか numbering で採番する。採番は送られた行の順に1件ずつ行うので、
+// 同じメーカーの新しいシリーズが3行あれば通番は続けて3つ付く。前の行で採番した型番を元にするときは baseRef(行番号)
 productsRouter.post("/bulk", async (req, res, next) => {
   try {
     const rows = z
@@ -578,8 +731,8 @@ productsRouter.post("/bulk", async (req, res, next) => {
         productBody
           .partial()
           .extend({ id: z.number().int().optional() })
-          .refine((r) => r.id != null || (r.productCode && r.name && r.category), {
-            message: "新規行には productCode / category / name が必要です",
+          .refine((r) => r.id != null || ((r.productCode || r.numbering) && r.name && r.category), {
+            message: "新規行には 型番(productCode か numbering) / category / name が必要です",
           })
       )
       .min(1)
@@ -589,29 +742,24 @@ productsRouter.post("/bulk", async (req, res, next) => {
     const results: Array<{ id?: number; productCode?: string; ok: boolean; error?: string }> = [];
     for (const row of rows) {
       // シート編集はフラットな商品列のみ扱う（拡張属性・発売日はここでは対象外）
-      const { id, lightingAttrs: _l, fanAttrs: _f, releaseDate: _r, ...input } = row;
+      const { id, lightingAttrs: _l, fanAttrs: _f, releaseDate: _r, numbering, ...input } = row;
       try {
-        const category =
-          input.category ??
-          (id != null ? (await prisma.product.findUnique({ where: { id }, select: { category: true } }))?.category : undefined);
-        const fields = withCfStatus(input, category, id == null);
         if (id != null) {
+          await assertCodeUnchanged(req, id, input.productCode);
+          const category = (await prisma.product.findUnique({ where: { id }, select: { category: true } }))?.category;
+          const fields = withCfStatus(input, input.category ?? category, false);
           const updated = await prisma.product.update({ where: { id }, data: fields });
           results.push({ id, productCode: updated.productCode, ok: true });
         } else {
-          const created = await prisma.product.create({
-            data: {
-              ...(fields as Prisma.ProductUncheckedCreateInput),
-              variations: {
-                create: {
-                  variationNo: 1,
-                  skuCode: `${fields.productCode}v1`,
-                  isRepresentative: true,
-                  price: fields.totalPrice ?? fields.sellingPrice ?? null,
-                },
-              },
-            },
-          });
+          let baseCode: string | null | undefined;
+          if (numbering?.scheme === "PL" && numbering.baseRef != null) {
+            const base = results[numbering.baseRef];
+            if (numbering.baseRef >= results.length || !base?.ok) {
+              throw new NumberingError(`元にする行(${numbering.baseRef + 1}行目)が登録できていないため採番できません`);
+            }
+            baseCode = base.productCode;
+          }
+          const created = await createProduct(input as CreateInput, numbering, baseCode);
           results.push({ id: created.id, productCode: created.productCode, ok: true });
         }
       } catch (e) {
@@ -630,28 +778,12 @@ productsRouter.post("/bulk", async (req, res, next) => {
   }
 });
 
-// 新規作成（variation_no=1 の代表SKUを自動作成。種別拡張属性もネストで受ける）
+// 新規作成（代表SKUを自動作成。PL は 型番+V01、CF は 型番+v1。種別拡張属性もネストで受ける）
+// numbering を送ると型番をサーバーで採番する(画面に出した候補と違う番号になることがある: その間にほかの人が登録したとき)
 productsRouter.post("/", async (req, res, next) => {
   try {
-    const { lightingAttrs, fanAttrs, releaseDate, ...input } = productBody.parse(req.body);
-    const body = withCfStatus(input, input.category, true);
-    const product = await prisma.product.create({
-      data: {
-        ...body,
-        releaseDate: releaseDate ? new Date(releaseDate) : null,
-        ...(lightingAttrs && { lightingAttrs: { create: lightingAttrs } }),
-        ...(fanAttrs && { fanAttrs: { create: fanAttrs } }),
-        variations: {
-          create: {
-            variationNo: 1,
-            skuCode: `${body.productCode}v1`,
-            isRepresentative: true,
-            price: body.totalPrice ?? body.sellingPrice ?? null,
-          },
-        },
-      },
-      include: { variations: true, lightingAttrs: true, fanAttrs: true },
-    });
+    const { numbering, ...input } = productBody.parse(req.body);
+    const product = await createProduct(input, numbering);
     res.status(201).json(product);
   } catch (e) {
     next(e);
@@ -662,9 +794,10 @@ productsRouter.post("/", async (req, res, next) => {
 productsRouter.put("/:id", async (req, res, next) => {
   try {
     const id = Number(req.params.id);
-    const { lightingAttrs, fanAttrs, releaseDate, ...input } = productBody
+    const { lightingAttrs, fanAttrs, releaseDate, numbering: _n, ...input } = productBody
       .partial()
       .parse(req.body);
+    await assertCodeUnchanged(req, id, input.productCode);
     const current = await prisma.product.findUniqueOrThrow({ where: { id }, select: { category: true } });
     const body = withCfStatus(input, input.category ?? current.category, false);
     const product = await prisma.product.update({
@@ -726,7 +859,7 @@ productsRouter.post("/:id/variations", async (req, res, next) => {
       data: {
         ...body,
         productId,
-        skuCode: `${product.productCode}v${body.variationNo}`,
+        skuCode: skuCodeOf(product.productCode, body.variationNo),
       },
     });
     // 子（バリエーション）が2件以上になったら親商品の区分を「バリエーション親」に揃える
