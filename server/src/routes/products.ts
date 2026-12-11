@@ -500,7 +500,7 @@ const fanAttrsBody = z.object({
   fanGrade: z.string().nullish(),
 });
 
-// 採番の指定(型番を手で入れる代わりに送る)。メーカーは makerCode か makerId のどちらか
+// 採番の指定(型番を手入力する代わりに送る)。メーカーは makerCode か makerId のどちらか
 const numberingBody = z.discriminatedUnion("scheme", [
   z.object({
     scheme: z.literal("PL"),
@@ -659,7 +659,7 @@ async function createProduct(
       skuCode = a.skuCode;
       codeFields = { ...a.fields, ...(rest.makerId == null && a.makerId != null && { makerId: a.makerId }) };
     } else {
-      if (!productCode) throw httpError("型番を入れるか、自動で付けるを選んでください", 400);
+      if (!productCode) throw httpError("型番を入れてください", 400);
       skuCode = skuCodeOf(productCode, 1);
     }
     const body = withCfStatus({ ...rest, ...codeFields, productCode }, rest.category, true);
@@ -687,7 +687,7 @@ async function createProduct(
   });
 }
 
-// 型番の候補(保存はしない)。画面の「候補を出す」から呼ぶ。登録時はもう一度採番し直す
+// 型番の候補(保存はしない)。商品登録の画面で、型番を決める項目を入れたときに呼ぶ。登録時はもう一度採番し直す
 productsRouter.post("/code-proposal", async (req, res, next) => {
   try {
     const n = numberingBody.parse(req.body);

@@ -20,6 +20,31 @@ const Shot = ({ src, alt, small }: { src: string; alt: string; small?: boolean }
 // 画像の赤い番号と対応させる番号
 const N = ({ n }: { n: number }) => <span className="manual-num">{n}</span>;
 
+// 型番の図解(スライド形式のカード)。parts は [記号, 名前, 色の種類]。色の種類が無いものは区切り(-)
+type CodePart = [string, string?, ("maker" | "seq" | "branch" | "mount" | "color" | "var" | "series" | "genre")?];
+const CodeParts = ({ parts }: { parts: CodePart[] }) => (
+  <div className="code-parts">
+    {parts.map(([text, label, kind], i) =>
+      kind ? (
+        <div key={i} className={`code-part ${kind}`}>
+          <span className="code-part-text">{text}</span>
+          <span className="code-part-label">{label}</span>
+        </div>
+      ) : (
+        <span key={i} className="code-part-sep">{text}</span>
+      ),
+    )}
+  </div>
+);
+
+const Card = ({ tag, title, children }: { tag: string; title: string; children: React.ReactNode }) => (
+  <div className="manual-card">
+    <div className="manual-card-tag">{tag}</div>
+    <div className="manual-card-title">{title}</div>
+    {children}
+  </div>
+);
+
 const SECTIONS: Section[] = [
   {
     id: "intro",
@@ -165,26 +190,61 @@ const SECTIONS: Section[] = [
         </ul>
         <h4>型番の付け方(商品登録)</h4>
         <p>
-          商品登録の「型番」欄で「自動で付ける」を選び、条件を入れて［候補を出す］を押すと、台帳と同じ規則で型番の候補が出ます。候補は手で直せます。
-          台帳を使っている間(第一フェーズ)は新しい商品の登録は台帳で行い、この画面では登録しないでください(ここで登録した商品は Excel取込の全入れ替えで削除扱いになり、台帳で同じ型番が付くと上書きされます)。
+          商品登録のいちばん上「型番を決める項目」を入れると、台帳と同じ規則で型番が決まります。台帳に無い形の型番は「型番を手入力する」で入れます。
         </p>
-        <table>
-          <thead>
-            <tr><th>形式</th><th>選ぶもの</th><th>付く番号</th></tr>
-          </thead>
-          <tbody>
-            <tr><td>ペンダントライト(OD-0080D-CL)</td><td>新しいシリーズ</td><td>通番＝そのメーカーの最大＋1、枝番＝0</td></tr>
-            <tr><td></td><td>同じシリーズの別モデル(サイズ・灯数違い)</td><td>元にする型番と同じ通番で、枝番＝最大＋1</td></tr>
-            <tr><td></td><td>色違い・取付方法違い</td><td>元にする型番と同じ通番・枝番で、取付方法・カラーの記号だけ変わる</td></tr>
-            <tr><td>シーリングファン(OCB039)</td><td>メーカー(1文字の記号)・シリーズ・ジャンル</td><td>通番＝同じメーカー×シリーズの最大＋1(ジャンルをまたいで連番)</td></tr>
-          </tbody>
-        </table>
-        <ul>
-          <li>電球違いなどの子バリエーションは型番を変えず、商品詳細の「＋ バリエーション追加」で V02、V03… を足します。</li>
-          <li>削除した商品の番号も使用済みとして数えるため、同じ番号は二度と付きません。登録の時点でもう一度採番するので、同時に登録しても重なりません。</li>
-          <li>オーデリックなど、ペンダントライト用(2文字)とシーリングファン用(1文字)で記号が違うメーカーは、形式に合う方を選びます。</li>
-          <li>一度付けた型番は変更できません(管理者だけは変更できます)。</li>
-        </ul>
+        <Card tag="ペンダントライト(PL)" title="型番は6つの部品でできています">
+          <CodeParts
+            parts={[
+              ["OD", "メーカーID", "maker"],
+              ["-"],
+              ["008", "通番", "seq"],
+              ["0", "枝番", "branch"],
+              ["D", "取付方法", "mount"],
+              ["-"],
+              ["CL", "カラー", "color"],
+              ["V01", "SKU", "var"],
+            ]}
+          />
+          <div className="manual-chips">
+            <span>E 簡易</span><span>W 電気工事</span><span>D ダクトレール</span><span>B 直付・埋込</span>
+          </div>
+        </Card>
+        <Card tag="ペンダントライト(PL)" title="番号は、登録する商品の種類で決まります">
+          <div className="manual-steps">
+            <div><b>新しいシリーズ</b><span>通番＋1・枝番0</span><code>OD-008 → OD-009</code></div>
+            <div><b>同じシリーズの別モデル</b><span>枝番＋1</span><code>OD-0080 → OD-0081</code></div>
+            <div><b>色違い・取付方法違い</b><span>記号だけ変える</span><code>OD-0080D-CL<br />→ OD-0080W-GY</code></div>
+            <div><b>電球違い(子バリエーション)</b><span>詳細画面で追加</span><code>…CLV01 → …CLV02</code></div>
+          </div>
+        </Card>
+        <Card tag="シーリングファン(CF)" title="型番は4つの部品でできています">
+          <CodeParts
+            parts={[
+              ["O", "メーカー", "maker"],
+              ["C", "シリーズ", "series"],
+              ["B", "ジャンル", "genre"],
+              ["039", "通番", "seq"],
+              ["v1", "SKU", "var"],
+            ]}
+          />
+          <div className="manual-chips">
+            <span>F 単体ファン</span><span>E 単体ファンライト</span><span>C 組み合わせファン</span>
+            <span>B 組み合わせファンライト</span><span>L ライト単体</span><span>O その他</span>
+          </div>
+        </Card>
+        <Card tag="シーリングファン(CF)" title="通番は「メーカー×シリーズ」の中で、ジャンルをまたいで続きます">
+          <div className="manual-flow">
+            <code>OCC026</code>→<code>OCF027</code>→<code>OCL031</code>→<code>OCO033</code>→<code>OCB039</code>→<code className="next">OC□040</code>
+          </div>
+        </Card>
+        <Card tag="共通" title="覚えておくこと">
+          <ul>
+            <li>削除した番号も使用済み。同じ番号は二度と付きません(同時に登録しても重なりません)</li>
+            <li>自動で付くのは商品登録の画面だけ(シートの行追加・Excel取込は入れた型番のまま)</li>
+            <li>新規登録の商品種別はペンダントライト(PL)とシーリングファン(CF)の2つで、形式は種別で決まります。2文字・1文字の記号を持つメーカー(オーデリック等)は種別に合う方を選ぶ</li>
+            <li>通番が 999 を超えると自動で付けられません。型番の変更は管理者のみ</li>
+          </ul>
+        </Card>
         <h4>シーリングファンの状態</h4>
         <p>
           シーリングファンの状態は、台帳 C 列「入荷予定」と同じ値から選びます(詳細の「編集」と商品登録の「ステータス」)。
@@ -401,10 +461,6 @@ const SECTIONS: Section[] = [
             この機能を入れてから最初の取込は比べる元が無いため、内容の変更は 0 件になります(次の取込から判定します)。
           </li>
           <li>汎用マスタ(仕入先・本体カラーなど)は取込では変更されません。</li>
-          <li>
-            取込は型番(商品コード)で同じ商品かを判断し、台帳の内容で上書きします。台帳とシステムの両方で同じ商品を入力・登録しないでください。
-            台帳の並べ替えや行の挿入・削除で型番がずれると、取込では別の商品として扱われます。
-          </li>
           <li>
             台帳の列が追加・移動されていると、別の列の値を取り込んでしまうため、取込を止めて「○列は△△の列のはずが…」と表示します。
             Excel の列を追加・移動するときは、事前に開発側へ連絡してください(取込位置の修正が必要です)。
