@@ -3,6 +3,7 @@
 import * as XLSX from "xlsx";
 import { plRowColumns, plRowImages } from "./plRowColumns.js";
 import { cfStatusFromArrival } from "./cfArrival.js";
+import { plParentIndex, plRowKindError } from "./plParentRow.js";
 
 // ---------- 抽出結果の型（import側と共有） ----------
 
@@ -219,7 +220,7 @@ function plStatus(row: Row, sheetName: string): string {
 
 export function extractPl(wb: XLSX.WorkBook): ExtractResult {
   const makers = new Map<string, MakerJson>();
-  const groups = new Map<string, { parent: Row | null; children: Row[]; sheet: string }>();
+  const groups = new Map<string, { rows: Row[]; parent: Row | null; children: Row[]; sheet: string }>();
 
   // データ行の直後にID(メーカー記号+通番)だけ数式で埋まったテンプレート行が続く箇所がある。
   // 現行VBAの関連商品(独自コメント(8))はこの行も範囲判定に含むため、直前の商品にそのID値を記録して再現する
@@ -258,20 +259,25 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
       }
       let g = groups.get(parentCode);
       if (!g) {
-        g = { parent: null, children: [], sheet: sheetName };
+        g = { rows: [], parent: null, children: [], sheet: sheetName };
         groups.set(parentCode, g);
       }
-      const kind = s(row[15]); // 単品 / 親バリエーション / 子バリエーション
-      if ((kind === "単品" || kind === "親バリエーション") && g.parent === null) {
-        g.parent = row;
-      } else {
-        g.children.push(row);
-      }
+      g.rows.push(row);
     }
+  }
+  // 親の行は製品識別［P］で決める(plParentRow.ts の plParentIndex。画面で行を保存したときと同じ決まり)
+  for (const g of groups.values()) {
+    const i = plParentIndex(g.rows.map((r) => s(r[15])));
+    g.parent = i == null ? null : g.rows[i];
+    g.children = g.rows.filter((_, j) => j !== i);
   }
 
   const products: ProductJson[] = [];
+  const noParent: string[] = [];
   for (const [parentCode, g] of groups) {
+    // マクロ(futureshopPublic.bas SetOneDataAddCheck_fs)は投入フラグ○の行を出すときだけ親の行を探して止まる。○の行が無ければ止めない
+    const kindError = plRowKindError(g.rows.map((r) => ({ kind: s(r[15]), listed: s(r[0]) === "○" })));
+    if (kindError) noParent.push(`${parentCode}（${g.sheet}・${g.rows.map((r) => (rowPos.get(r) ?? 0) + 1).join("・")}行目）: ${kindError}`);
     const p = g.parent ?? g.children[0];
     if (!p) continue;
     const kind = s(p[15]);
@@ -483,6 +489,14 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
     });
   }
 
+  // 現行マクロと同じく、登録フラグ○の行の製品識別が止まる形なら止める(plRowKindError)
+  if (noParent.length > 0) {
+    throw new Error(
+      `製品識別［P］が現行マクロで止まる形の商品があるため、取り込みを止めました\n` +
+        noParent.slice(0, 10).join("\n") +
+        (noParent.length > 10 ? `\nほか ${noParent.length - 10} 件` : "")
+    );
+  }
   return { bookType: "PL", products, makers: [...makers.values()] };
 }
 

@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../../src/lib/prisma.js";
 import { fanAttrsBody, lightingAttrsBody, productBody, variationBody } from "../../src/routes/products.js";
+import { PL_PARENT_IMAGE_TYPES, plParentDerivedKeys } from "../../src/lib/plParentRow.js";
 
 const API = process.env.RT_API ?? "http://localhost:18080";
 const OUT = process.env.RT_OUT ?? ".";
@@ -95,8 +96,6 @@ function pick(shape: z.ZodRawShape, src: Record<string, unknown>, omit: string[]
   return out;
 }
 
-const PNG_1PX = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
-
 async function recreate(s: Sample): Promise<{ newId: number; errors: string[] }> {
   const errors: string[] = [];
   const src = await api<Record<string, any>>("GET", `/api/products/${s.id}`);
@@ -107,43 +106,62 @@ async function recreate(s: Sample): Promise<{ newId: number; errors: string[] }>
     prisma.$executeRaw`UPDATE product_variations SET sku_code = ${OLD_PREFIX} || sku_code WHERE product_id = ${s.id}`,
   ]);
 
-  // 1. 商品の登録(代表のバリエーション1つも作られる)
+  // 1. 商品の登録(代表のバリエーション1つも作られる)。
+  //    PL は台帳と同じく行ごとに入れる: 親の行から作られる商品の値は送らず、2. の行の値から作られることを確かめる
+  const derived = isPlCode(s.productCode) ? plParentDerivedKeys() : { product: [], lighting: [] };
   const body = {
-    ...pick(productBody.shape, src, ["numbering", "lightingAttrs", "fanAttrs"]),
-    ...(src.lightingAttrs && { lightingAttrs: pick(lightingAttrsBody.shape, src.lightingAttrs) }),
+    ...pick(productBody.shape, src, ["numbering", "lightingAttrs", "fanAttrs", ...derived.product.filter((k) => k !== "category" && k !== "name")]), // 商品名と種別は登録に必要なので送る(行の値で作り直される)
+    ...(src.lightingAttrs && { lightingAttrs: pick(lightingAttrsBody.shape, src.lightingAttrs, derived.lighting) }),
     ...(src.fanAttrs && { fanAttrs: pick(fanAttrsBody.shape, src.fanAttrs) }),
   };
   const created = await api<Record<string, any>>("POST", "/api/products", body);
 
-  // 2. バリエーション: 1つ目は登録で作られたものを更新し、2つ目からは追加する
+  // 2. バリエーション: 1つ目は登録で作られたものを更新し、2つ目からは追加する。行ごとの画像(PL)も置き換える
   const firstId = created.variations[0].id as number;
-  for (const v of src.variations as Array<Record<string, unknown>>) {
+  for (const v of src.variations as Array<Record<string, any>>) {
     const vb = pick(variationBody.shape, v);
     try {
+      let saved: { id: number };
       if (v.variationNo === src.variations[0].variationNo) {
         const { variationNo: _no, ...rest } = vb;
-        await api("PUT", `/api/products/${created.id}/variations/${firstId}`, rest);
+        saved = await api("PUT", `/api/products/${created.id}/variations/${firstId}`, rest);
       } else {
-        await api("POST", `/api/products/${created.id}/variations`, vb);
+        saved = await api("POST", `/api/products/${created.id}/variations`, vb);
+      }
+      const vimgs = (v.images ?? []) as Array<{ imageType: string; sortNo: number; fileName: string }>;
+      if (vimgs.length > 0) {
+        await api("PUT", `/api/products/${created.id}/variations/${saved.id}/images`, vimgs.map(({ imageType, sortNo, fileName }) => ({ imageType, sortNo, fileName })));
       }
     } catch (e) {
       errors.push(`バリエーション${v.variationNo}: ${(e as Error).message}`);
     }
   }
 
-  // 3. 画像: 同じファイル名・種別でアップロードする(画面では種別ごとに順に追加される)
-  for (const img of src.images as Array<{ imageType: string; sortNo: number; fileName: string }>) {
-    const fd = new FormData();
-    fd.append("imageType", img.imageType);
-    fd.append("file", new Blob([PNG_1PX], { type: "image/png" }), img.fileName);
+  // 3. 画像: 台帳と同じく、ファイル名・種別・番号で登録する。
+  //    PL のメイン・イメージ・サイズ・機能の画像は親の行の画像から作られる(2. で登録済み)ので送らない
+  const fromParentRow = isPlCode(s.productCode) ? new Set<string>(PL_PARENT_IMAGE_TYPES) : new Set<string>();
+  for (const img of (src.images as Array<Record<string, any>>).filter((i) => !fromParentRow.has(i.imageType))) {
     try {
-      await api("POST", `/api/products/${created.id}/images`, fd);
+      const { imageType, sortNo, fileName, altText, linkUrl, title } = img;
+      await api("POST", `/api/products/${created.id}/images/by-name`, { imageType, sortNo, fileName, altText, linkUrl, title });
     } catch (e) {
       errors.push(`画像 ${img.imageType}${img.sortNo} ${img.fileName}: ${(e as Error).message.slice(0, 120)}`);
     }
   }
 
-  // 4. id の付け替え(元の商品は id をずらして残す)
+  // 4. セット構成・連携先別の価格
+  try {
+    if (src.setComponents?.length) {
+      await api("PUT", `/api/products/${created.id}/set-components`, src.setComponents.map((c: any) => ({ role: c.role, componentModel: c.componentModel, qty: c.qty })));
+    }
+    if (src.channelPrices?.length) {
+      await api("PUT", `/api/products/${created.id}/channel-prices`, src.channelPrices.map((c: any) => ({ channelCode: c.channel.code, price: c.price })));
+    }
+  } catch (e) {
+    errors.push(`セット構成・価格: ${(e as Error).message}`);
+  }
+
+  // 5. id の付け替え(元の商品は id をずらして残す)
   await prisma.$transaction([
     prisma.$executeRaw`UPDATE products SET id = id + ${ID_SHIFT} WHERE id = ${s.id}`,
     prisma.$executeRaw`UPDATE products SET id = ${s.id} WHERE id = ${created.id}`,
@@ -152,7 +170,8 @@ async function recreate(s: Sample): Promise<{ newId: number; errors: string[] }>
 }
 
 // ---------- DB の値の比べ方 ----------
-const IGNORE = new Set(["id", "productId", "createdAt", "updatedAt", "deletedAt", "variationId", "url", "setProductId"]);
+// 比べないカラム: 内部の番号・日時と、取込が付ける importHash(取込の変更検知用。画面で入れるものではない)
+const IGNORE = new Set(["id", "productId", "createdAt", "updatedAt", "deletedAt", "variationId", "url", "setProductId", "importHash"]);
 type DiffRow = { sample: Sample; table: string; key: string; column: string; before: string; after: string };
 
 function show(v: unknown): string {
@@ -216,7 +235,7 @@ async function diffSample(s: Sample, out: DiffRow[]) {
   diffList(s, "set_components", before.setComponents, after.setComponents, (c) => `${c.role}${c.sortNo}`, out);
   diffList(s, "product_categories", before.categories, after.categories, (c) => `${c.categoryId}`, out);
   diffList(s, "product_channel_prices", before.channelPrices, after.channelPrices, (c) => `${c.channelId}`, out);
-  diffList(s, "product_channel_links", before.channelLinks, after.channelLinks, (c) => `${c.channelId}`, out);
+  // 連携先の商品ID・同期状態(product_channel_links)は連携の実行で作られるもので、画面で入れるものではないので比べない
 }
 
 // ---------- 実行 ----------

@@ -28,6 +28,47 @@ function only(products: ProductJson[], code: string): ProductJson {
 }
 
 describe("extractPl", () => {
+  it("投入フラグ○の行に、製品識別が単品・親バリエーションの行が無ければ止める(現行マクロと同じ)", () => {
+    const book = plBook({
+      rows: [
+        plCells("KO-1-BKV01", "KO-1-BK", "親バリエーション"),
+        plCells("KO-1-WHV02", "KO-1-WH", "子バリエーション"), // 親の型番を間違えた子の行
+      ],
+    });
+    expect(() => extractWorkbook(book)).toThrow(/KO-1-WH（ペンダントライト一覧・\d+行目）/);
+  });
+
+  it("単品の行に○の子バリエーションの行を足しただけなら止める(マクロのバリエーション出力が止まる)", () => {
+    const book = plBook({
+      rows: [plCells("KO-1-WHV01", "KO-1-WH", "単品"), plCells("KO-1-WHV02", "KO-1-WH", "子バリエーション", { 17: 2 })],
+    });
+    expect(() => extractWorkbook(book)).toThrow(/親バリエーションがありません/);
+  });
+
+  it("親バリエーションの行が2つ以上なら最後の行を親にする(マクロと同じ)", () => {
+    const r = extractWorkbook(
+      plBook({
+        rows: [
+          plCells("KO-1-WHV01", "KO-1-WH", "親バリエーション", { 17: 1 }),
+          plCells("KO-1-WHV02", "KO-1-WH", "親バリエーション", { 17: 2 }),
+        ],
+      })
+    );
+    const vs = only(r.products, "KO-1-WH").variations as Array<{ skuCode: string; isRepresentative: boolean }>;
+    expect(vs.filter((v) => v.isRepresentative).map((v) => v.skuCode)).toEqual(["KO-1-WHV02"]);
+  });
+
+  it("親の行が無くても、投入フラグが○でない行だけなら止めない(マクロは○の行だけを見る)", () => {
+    const book = plBook({
+      rows: [
+        plCells("KO-1-BKV01", "KO-1-BK", "親バリエーション"),
+        plCells("KO-1-WHV02", "KO-1-WH", "子バリエーション", { 0: "×" }),
+        plCells("KO-1-WHV03", "KO-1-WH", "子バリエーション", { 0: null }),
+      ],
+    });
+    expect(extractWorkbook(book).products.map((p) => p.productCode).sort()).toEqual(["KO-1-BK", "KO-1-WH"]);
+  });
+
   it("親と子の行を1商品にまとめ、行ごとの値をバリエーションに持つ", () => {
     const r = extractWorkbook(
       plBook({
