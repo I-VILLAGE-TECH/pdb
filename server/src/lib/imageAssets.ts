@@ -41,10 +41,11 @@ export async function loadReferencedImages(): Promise<Map<string, { fileName: st
     where: { product: { deletedAt: null } },
     select: { fileName: true, product: { select: { productCode: true } } },
   });
-  // PLは行(SKU)ごとの画像も使う(Yahoo画像。excelExtract の extra.plRowImages)
-  const rowImages = await prisma.$queryRaw<Array<{ product_code: string; images: Record<string, string[]> }>>`
-    select product_code, extra->'plRowImages' as images from products
-    where deleted_at is null and extra ? 'plRowImages'`;
+  // PLは行(SKU)ごとの画像も使う(Yahoo画像。product_variation_images)
+  const rowImages = await prisma.productVariationImage.findMany({
+    where: { variation: { product: { deletedAt: null } } },
+    select: { fileName: true, variation: { select: { product: { select: { productCode: true } } } } },
+  });
   const map = new Map<string, { fileName: string; productCodes: string[] }>();
   const add = (fileName: string, productCode: string) => {
     if (!isImageFileName(fileName)) return; // CUSTOM-SIZE などの指定値を除く
@@ -54,7 +55,7 @@ export async function loadReferencedImages(): Promise<Map<string, { fileName: st
     map.set(key, v);
   };
   for (const r of rows) add(r.fileName, r.product.productCode);
-  for (const r of rowImages) for (const names of Object.values(r.images ?? {})) for (const n of names) add(n, r.product_code);
+  for (const r of rowImages) add(r.fileName, r.variation.product.productCode);
   return map;
 }
 

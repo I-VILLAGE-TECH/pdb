@@ -4,6 +4,7 @@
 // - バリエーション4種: ○行(listed)ごとに1行。選択肢文言は「n. 電球種類2+電球の種類[／電球色]」
 // - グループひもづけ: 1商品(○行あり)につきカテゴリ数分の行。スタイル/素材/形/取付/テーブルサイズから生成
 import type { Prisma } from "@prisma/client";
+import { plColumnValues } from "./plColumnValues.js";
 
 type ProductFull = Prisma.ProductGetPayload<{
   include: {
@@ -133,7 +134,7 @@ export function plFsCategories(p: ProductFull): string[] {
   const a = p.lightingAttrs;
   const cats: string[] = [];
   // その他別管理一覧FS: 「オプション/」+ その他管理用カテゴリ1 のみ
-  const x = (p.extra ?? {}) as Record<string, unknown>;
+  const x = plColumnValues(p);
   if (x.sheet === "other") {
     if (typeof x.opCategory === "string" && x.opCategory) cats.push(`オプション/${x.opCategory}`);
     return cats;

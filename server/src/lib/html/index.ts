@@ -69,7 +69,7 @@ export async function forEachHtml(
         files = run(p.productCode, () => {
           const f = plSpecHtml(p);
           if (!f) return [];
-          const other = ((p.extra ?? {}) as Record<string, unknown>).sheet === "other";
+          const other = p.otherSheet;
           return [{ ...f, folder: other ? "spec_other" : "spec" }];
         });
         if (files && files.length === 0) result.skipped++;

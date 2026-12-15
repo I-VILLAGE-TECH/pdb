@@ -7,10 +7,11 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
+    "test": "tsc -p test/tsconfig.json && vitest run",
+    "test:golden": "bash ../tools/csv-compare/golden.sh",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
-    "db:import": "tsx src/scripts/import.ts",
     "db:seed-fs": "tsx src/scripts/seed-fs-fieldmaps.ts",
     "db:seed-maker-names": "tsx src/scripts/seed-maker-names.ts",
     "db:extract-masters": "tsx src/scripts/extract-masters.ts"
@@ -38,6 +39,7 @@
     "@types/node": "^22.5.0",
     "prisma": "^6.19.3",
     "tsx": "^4.19.2",
-    "typescript": "^5.6.2"
+    "typescript": "^5.6.2",
+    "vitest": "^3.2.7"
   }
 }

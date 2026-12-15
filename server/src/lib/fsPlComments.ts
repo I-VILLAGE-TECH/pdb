@@ -3,6 +3,7 @@
 // テンプレートは実出力CSV(documents/tmp のPL_FS商品データ)と突合してバイト単位で合わせている。
 // 残ギャップ: 2つ目以降の電球タブの本文(子バリエーション行の機能詳細。DB未取込)
 import type { Prisma } from "@prisma/client";
+import { plColumnValues, type PlColumnSource, type PlColumnValues } from "./plColumnValues.js";
 
 type ProductFull = Prisma.ProductGetPayload<{
   include: {
@@ -24,7 +25,7 @@ export type PlRelated = {
   displayModelNumber: string | null; // イメージ名フォールバック判定用
   installationType: string | null;
   mainImage: string | null;
-  extra?: unknown; // itemType / sheet / opCategory(ALTの「製○○」に使う)
+  columns: PlColumnValues; // itemType / sheet / opCategory(ALTの「製○○」に使う)
 };
 let relatedMap = new Map<string, PlRelated[]>();
 export function setPlRelated(map: Map<string, PlRelated[]>) {
@@ -72,9 +73,9 @@ const PAGE_SUFFIX: Record<string, string> = {
   OP: "製オプション",
   CF: "製シーリングファン",
 };
-type PlExtraSource = { category: string; extra?: unknown };
+type PlExtraSource = (PlColumnSource & { category: string }) | PlRelated;
 function plExtraOf(p: PlExtraSource): Record<string, unknown> {
-  return (p.extra ?? {}) as Record<string, unknown>;
+  return "columns" in p ? p.columns : plColumnValues(p);
 }
 export function plPageSuffix(p: PlExtraSource): string {
   const itemType = plExtraOf(p).itemType;

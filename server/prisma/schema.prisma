@@ -222,6 +222,19 @@ model Product {
 
   status         ProductStatus @default(ACTIVE)
   statusNote     String?       @map("status_note") // 入荷待ち文言 等
+  arrivalText    String?       @map("arrival_text") // 入荷待ち文言(CF G列。納期バナー用)
+  identNo        Int?          @map("ident_no") // 識別番号(CF J列。1:予約 2:セール 3:入荷予定)
+  priority       String?       // 優先(CF B列。○◎△×)
+  nameId         String?       @map("name_id") // 商品名ID(CF R列。FS商品名の【】内)
+  makerDisplayName String?     @map("maker_display_name") // メーカー名(CF Q列の表記。その他メーカーの実メーカー名など)
+  amazonDeleteFlag String?     @map("amazon_delete_flag") // Amazon削除フラグ(CF E列。○=削除で更新 ×=出品しない)
+  yahooListPriceUrl String?    @map("yahoo_list_price_url") // Yahoo定価URL(CF)
+  registerFlag   String?       @map("register_flag") // 商品登録フラグ(CF A列。○=登録 △■●=HTMLのみ ×▲ 等。PL は行ごとに variations.listed)
+  otherSheet     Boolean       @default(false) @map("other_sheet") // PL: その他別管理一覧FS の商品(オプション部品・レール等)
+  optionMode     Boolean       @default(false) @map("option_mode") // PL: シートが Optionモード(A1セル)
+  templateRelKey String?       @map("template_rel_key") // PL: 台帳で商品の直後にある ID だけのテンプレート行の ID(FS関連商品の範囲判定)
+  reserveStartAt DateTime?     @map("reserve_start_at") // 予約・セール開始 / 在庫切れの入荷日(CF H列)
+  reserveEndAt   DateTime?     @map("reserve_end_at") // 予約・セール終了(CF I列)
   successorModel String?       @map("successor_model") // 後継機種 / 代替え後継品型番
   releaseDate    DateTime?     @map("release_date") // 発売日
 
@@ -241,15 +254,15 @@ model Product {
   shippingEstimate Int?     @map("shipping_estimate") // 送料目安
 
   // 寸法/共通
-  widthMm          Int?     @map("width_mm")
+  widthMm          Float?   @map("width_mm")
   depthMm          Int?     @map("depth_mm")
-  heightMm         Int?     @map("height_mm") // 照明高さ / 高さ1
+  heightMm         Float?   @map("height_mm") // 照明高さ / 高さ1
   height2Mm        Int?     @map("height2_mm") // 高さ2（CF）
   totalHeightMinMm Int?     @map("total_height_min_mm") // 全高(最低)
   totalHeightMaxMm Int?     @map("total_height_max_mm") // 全高(最高)
-  weightKg         Decimal? @map("weight_kg") @db.Decimal(8, 2)
+  weightKg         Decimal? @map("weight_kg") @db.Decimal(9, 3)
   warranty         String? // 保証期間
-  moneyBackDays    Int?     @map("money_back_days") // 90日返金
+  moneyBackDays    Int?     @map("money_back_days") // 90日返金(CF「なし」は0)
   countryOfOrigin  String?  @map("country_of_origin") // 生産国
   goodDesignYear   Int?     @map("good_design_year") // GoodDesign受賞年
   bodyColor        String?  @map("body_color") // 本体カラー(CF) / メーカー独自のカラー名(PL CC列。マスタ登録不要)
@@ -275,13 +288,26 @@ model Product {
   memo             String? @db.Text // メモ(PL EQ列 備考 / CF F列 作業メモ欄)
   note             String? @db.Text // 手書き欄(PL EF列。キーワード) / 備考(CF CZ列)
 
-  // 台帳の作業管理列(PL EK〜EO列)。日付でないセル(★・△や文字付き)は extra.ledgerDateTexts に原文を残す
+  // 台帳の作業管理列(PL EK〜EO列)。日付でないセル(★・△や文字付き)は 〜Text に原文を残す
   workDate      DateTime? @map("work_date") @db.Date // 作業日
   inputBy       String?   @map("input_by") // 入力者
   newRegDate    DateTime? @map("new_reg_date") @db.Date // 新規登録日
   publishedDate DateTime? @map("published_date") @db.Date // 公開日
   eolDate       DateTime? @map("eol_date") @db.Date // 生産終了(日付)
-  extra            Json? // 移行時に未マッピングの列を退避
+  workDateText      String? @map("work_date_text") // 作業日のセルが日付でないときの原文(例「2026/6/19★価格改定」)
+  newRegDateText    String? @map("new_reg_date_text") // 新規登録日の原文(同上)
+  publishedDateText String? @map("published_date_text") // 公開日の原文(同上)
+  eolDateText       String? @map("eol_date_text") // 生産終了の原文(同上)
+
+  // 台帳にあり、出力では使っていない項目
+  internalKeywordsAuto   String? @map("internal_keywords_auto") @db.Text // 自動生成内部キーワード(PL DZ列)
+  internalKeywordsManual String? @map("internal_keywords_manual") @db.Text // 手動入力内部キーワード(PL EA列)
+  shopserveModel         String? @map("shopserve_model") // ショップサーブ型番(PL EE列)
+  yahooRakutenPublished  String? @map("yahoo_rakuten_published") // Yahoo・楽天の掲載 ○公開 ×非公開(PL EG列)
+  catalog                String? // カタログ(PL ES列)
+  denaPrice              Int?    @map("dena_price") // 販売価格3 DeNA(税込)(CF AW列)
+  singleFlag             String? @map("single_flag") // 単品フラグ(CF EQ列)
+  seriesName             String? @map("series_name") // シリーズ(CF ES列)
 
   lightingAttrs ProductLightingAttrs?
   fanAttrs      ProductFanAttrs?
@@ -368,6 +394,7 @@ model ProductFanAttrs {
   bladeCount        Int?     @map("blade_count") // ファン枚数
   windSpeed         Decimal? @map("wind_speed") @db.Decimal(6, 2) // 風速(m/sec)
   windVolume        Decimal? @map("wind_volume") @db.Decimal(8, 2) // 風量(m3/min)
+  windVolumeLabel   String?  @map("wind_volume_label") // 風量が数値でないときの表記(large1=大風量)
   rotationSpeed     Int?     @map("rotation_speed") // 回転数(r/min)
   windLevels        Int?     @map("wind_levels") // 風量レベル
   powerConsumptionW Decimal? @map("power_consumption_w") @db.Decimal(6, 1) // 電気使用量W(モーター)
@@ -388,13 +415,14 @@ model ProductFanAttrs {
   rhythmMode     Boolean @default(false) @map("rhythm_mode") // リズム回転
   dimming        String? // 調光_有無NG
   remoteIncluded Boolean @default(false) @map("remote_included") // リモコン有無
+  remoteType     String? @map("remote_type") // リモコンの種類(CF BU列。あり/1ch/2ch/3ch/プルSW/壁/-)
   batteryType    String? @map("battery_type") // 電池の有無（AAA等）
   batteryCount   Int?    @map("battery_count") // 付属電池の数
 
   brightnessLm   Int?    @map("brightness_lm") // 照度ルーメン
   wattEquivalent String? @map("watt_equivalent") // 明るさnW相当
-  tatamiFrom     Int?    @map("tatami_from") // 照度n畳から
-  tatamiTo       Int?    @map("tatami_to") // 照度n畳まで
+  tatamiFrom     Float?  @map("tatami_from") // 照度n畳から
+  tatamiTo       Float?  @map("tatami_to") // 照度n畳まで(4.5 など小数あり)
   angledCeiling  String? @map("angled_ceiling") // 斜め取り付け可否
   fanGrade       String? @map("fan_grade") // スタンダード等の商品グレード
   installVideoType String? @map("install_video_type") // 取り付け動画種別
@@ -445,6 +473,40 @@ model ProductVariation {
   rowName          String? @map("row_name") // 行のイメージ名(生値)。FS商品名(行単位)に使用
   rowDisplayModel  String? @map("row_display_model") // 行の掲載用型番(生値)。FS商品名(行単位)に使用
   rowInstallType   String? @map("row_install_type") // 行の取付タイプ(簡易取付等)。FS商品名(行単位)に使用
+  // ここから PL の台帳の行ごとの項目(楽天・Yahoo PL の出力は行ごとにこの値を使う。lib/plRowColumns.ts)。
+  // 文字は台帳のまま(前後の空白・改行も保つ)。CF では使わない
+  itemType         String?  @map("item_type") // G 商品種別(PL/CL/OP…)
+  arrivalText      String?  @map("arrival_text") // F 入荷待ち文言
+  mainGroup        String?  @map("main_group") // W メイングループ
+  listPriceInTax   Int?     @map("list_price_intax") // AC 定価(税込)
+  isOpenPrice      Boolean  @default(false) @map("is_open_price") // AC が「O」(オープン価格)
+  widthMm          Float?   @map("width_mm") // AY 幅(小数あり)
+  depthMm          Float?   @map("depth_mm") // AZ 奥行
+  heightMm         Float?   @map("height_mm") // BA 高さ
+  totalHeightMinMm Float?   @map("total_height_min_mm") // BC 全高(最低)
+  totalHeightMaxMm Float?   @map("total_height_max_mm") // BD 全高(最高)
+  bulbBase         String?  @map("bulb_base") // BK 口金
+  colorCategory    String?  @map("color_category") // CH カテゴリ(カラー)
+  comment          String?  @db.Text // CO 商品コメント
+  functionDetail1  String?  @map("function_detail1") @db.Text // CQ 機能詳細1
+  functionDetail2  String?  @map("function_detail2") @db.Text // CR 機能詳細2
+  functionDetail3  String?  @map("function_detail3") @db.Text // CS 機能詳細3
+  functionDetail4  String?  @map("function_detail4") @db.Text // CT 機能詳細4
+  functionDetail5  String?  @map("function_detail5") @db.Text // CU 機能詳細5
+  // PL の SPEC HTML が行ごとに読む項目(台帳の行のまま)
+  rowKind         String? @map("row_kind") // P 単品/親バリエーション/子バリエーション
+  listPriceExTax  Float?  @map("list_price_extax") // AB 定価(税抜)。オープン価格は isOpenPrice
+  weightKg        Float?  @map("weight_kg") // BB 重量
+  cordLengthMm    Float?  @map("cord_length_mm") // BE コード長
+  inclinedCeiling Float?  @map("inclined_ceiling") // BF 傾斜天井(度)
+  raValue         Float?  @map("ra_value") // BL Ra
+  initialBulbType String? @map("initial_bulb_type") // BS 付属電球
+  brightnessLm    Float?  @map("brightness_lm") // BT ルーメン
+  colorTempLow    Float?  @map("color_temp_low") // BU 色温度(下限)
+  colorTempHigh   Float?  @map("color_temp_high") // BV 色温度(上限)
+  stepSwitching   String? @map("step_switching") // CA 段調光(○/×)
+  opCategory      String? @map("op_category") // EC その他管理用カテゴリ1(その他別管理一覧FS)
+  images           ProductVariationImage[] // 行ごとの画像 M01〜F06
 
   channelLinks ProductChannelLink[]
 
@@ -473,6 +535,19 @@ enum ImageType {
   FEATURE // 商品特徴紹介
 
   @@map("image_type")
+}
+
+// バリエーション(PL の台帳の行)ごとの画像。M01〜M02・I01〜I15・S01〜S03・F01〜F06(sortNo は種別内の番号)
+model ProductVariationImage {
+  id          Int              @id @default(autoincrement())
+  variationId Int              @map("variation_id")
+  variation   ProductVariation @relation(fields: [variationId], references: [id], onDelete: Cascade)
+  imageType   ImageType        @map("image_type")
+  sortNo      Int              @map("sort_no")
+  fileName    String           @map("file_name")
+
+  @@unique([variationId, imageType, sortNo])
+  @@map("product_variation_images")
 }
 
 model ProductImage {
@@ -889,4 +964,19 @@ model RakutenImage {
 
   @@index([book, sortNo])
   @@map("rakuten_images")
+}
+
+// Amazon の ASIN 一覧(CF ブックの「Amazon(IV-ASIN)」「Amazon(SD-ASIN)」シート)。出品者SKU で Amazon 出品ファイルから参照する。
+// CF の取込でシートの内容に入れ替える。同じ SKU が複数行あれば最後の行を持ち、duplicated を立てる(出力は中止になる)
+model AmazonAsin {
+  id                 Int     @id @default(autoincrement())
+  account            String // IV(自社) / SD(相乗り)
+  sku                String // 出品者SKU(A列。SD は「SD-」付き、バリエーションは v0〜v3 付き)
+  productIdValue     String? @map("product_id_value") // 商品ID(N列。ASIN・JAN など)
+  productIdType      String? @map("product_id_type") // 商品IDタイプ(I列。1=ASIN 3=UPC 4=EAN)
+  fulfillmentChannel String? @map("fulfillment_channel") // フルフィルメント・チャンネル(P列。DEFAULT / AMAZON_JP)
+  duplicated         Boolean @default(false) // シートに同じ SKU が複数行ある
+
+  @@unique([account, sku])
+  @@map("amazon_asins")
 }

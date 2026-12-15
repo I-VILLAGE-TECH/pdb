@@ -46,7 +46,7 @@ export type ImageOutputPlan = {
 
 const productInclude = {
   images: true,
-  variations: { select: { skuCode: true, listed: true, eosFlag: true, variationNo: true } },
+  variations: { select: { skuCode: true, listed: true, eosFlag: true, variationNo: true, imageName: true } },
 } satisfies Prisma.ProductInclude;
 type Product = Prisma.ProductGetPayload<{ include: typeof productInclude }>;
 
@@ -159,11 +159,10 @@ export async function planImageOutput(
     } else if (kind === "fs_pl") {
       // 現行は登録フラグ○の行ごとに、その行のメイン画像 M01 を {fazoo管理型番}-01.jpg へ上書きコピーする(最後の行が残る)。
       // 「.jpg」を含むときだけコピー(拡張子が大文字「.JPG」だけの行はコピーされない)
-      const rowImages = ((p.extra ?? {}) as { plRowImages?: Record<string, string[]> }).plRowImages ?? {};
       const rows = [...p.variations].sort((a, b) => a.variationNo - b.variationNo).filter((v) => v.listed);
       let last = "";
       for (const v of rows) {
-        const m1 = rowImages[v.skuCode]?.[0] ?? img(p, "MAIN", 1);
+        const m1 = v.imageName ?? ""; // 行のメイン画像 M01(空の行は「未設定」)
         if (!m1) missing(p, "(なし)", `メイン画像 M01 が未設定(${v.skuCode})`);
         else if (!m1.includes(".jpg")) missing(p, m1, m1.includes(".JPG") ? "拡張子が大文字のためスキップ(現行どおり)" : "jpg 以外");
         else if (has(m1)) last = m1;

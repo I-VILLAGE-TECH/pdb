@@ -1,10 +1,12 @@
 // ペンダントライトの SPEC HTML(現行マクロ ★FS_SPEC: pendantlight/modules/futureshopSPEC.bas の Set_SpecTEXT)
 // 1商品(fazoo管理型番 親)1ファイル。ペンダントライト一覧・その他別管理一覧FS の両シートが対象。
-// 取込時に保持した各行の生セル(products.extra.specRows。キーはVBAの列番号)から、VBAと同じ連結でテキストを作る
+// 商品の各行(バリエーション)の値を台帳のセルの形にしたもの(lib/plColumnValues.ts の specRows。キーはVBAの列番号)から、
+// VBAと同じ連結でテキストを作る
 import { brLines, vbEq, vbFormat01, vbPositive, vbStr, writeLines, type CellValue } from "./vb.js";
+import { plColumnValues, type PlColumnSource } from "../plColumnValues.js";
 
 type Row = Record<string, CellValue>;
-export type PlSpecSource = { productCode: string; extra: unknown };
+export type PlSpecSource = PlColumnSource;
 export type HtmlFile = { name: string; body: Buffer };
 
 const TEXT_ROW = 300;
@@ -56,11 +58,10 @@ const cell = (r: Row, c: number): CellValue => r[String(c)];
 const str = (r: Row, c: number): string => vbStr(cell(r, c));
 
 function specRows(p: PlSpecSource): Row[] {
-  const rows = ((p.extra ?? {}) as Record<string, unknown>).specRows;
-  return Array.isArray(rows) ? (rows as Row[]) : [];
+  return plColumnValues(p).specRows;
 }
 function isOtherSheet(p: PlSpecSource): boolean {
-  return ((p.extra ?? {}) as Record<string, unknown>).sheet === "other";
+  return p.otherSheet;
 }
 
 // SetImgAlt: [イメージ名 ]メーカー名製ペンダントライト(その他シートは製+カテゴリ1) メーカー型番 fazoo型番(商品種別で語を置換)

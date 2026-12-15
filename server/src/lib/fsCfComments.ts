@@ -5,6 +5,7 @@
 // 画像の縦横px(CheckImageInfo)は image_files テーブルの値を setCfImageSizes() で受け取る(scripts/seed-image-files.ts で投入)。
 import type { Prisma } from "@prisma/client";
 import { cfMaker, cfModelConcat, cfWeightForJudge, CF_LIFTER_CODES } from "./fsCfGoods.js";
+import { cfColumnValues } from "./cfColumnValues.js";
 
 type ProductFull = Prisma.ProductGetPayload<{
   include: {
@@ -32,20 +33,20 @@ const LARGE_TYPE_WIDTH = 1200;
 const LIGHT_WEIGHT_TYPE1 = 5;
 const LIGHT_WEIGHT_TYPE2 = 7;
 
-function cfExtra(p: ProductFull): Record<string, unknown> {
-  return (p.extra ?? {}) as Record<string, unknown>;
+function cfValues(p: ProductFull): Record<string, unknown> {
+  return cfColumnValues(p);
 }
 function exs(p: ProductFull, key: string): string {
-  const v = cfExtra(p)[key];
+  const v = cfValues(p)[key];
   return typeof v === "string" ? v : "";
 }
 function exNum(p: ProductFull, key: string): number | null {
-  const v = cfExtra(p)[key];
+  const v = cfValues(p)[key];
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 // 数値/文字列を保持した生セル(VBAの VarType=vbDouble 判定用)
 function exCell(p: ProductFull, key: string): number | string | null {
-  const v = cfExtra(p)[key];
+  const v = cfValues(p)[key];
   return typeof v === "number" || typeof v === "string" ? v : null;
 }
 function component(p: ProductFull, role: string): string {
@@ -66,7 +67,7 @@ function weightNum(p: ProductFull): number {
   return cfWeightForJudge(exNum(p, "weightRaw") ?? cellNum(p.weightKg == null ? null : Number(p.weightKg)));
 }
 
-// セルの数値をVBAの文字列化(有効15桁)で出す。生数値(extra)があれば優先
+// セルの数値をVBAの文字列化(有効15桁)で出す。台帳の生数値(cfColumnValues)があれば優先
 function vbNumStr(n: number): string {
   return String(Number(n.toPrecision(15)));
 }
@@ -120,7 +121,7 @@ const IMG_COL = {
   I1: 7, I10: 16, S1: 17, S2: 18, F1: 19, F3: 21, R1: 22, E1: 23,
 } as const;
 function cfImageCells(p: ProductFull): (string | null)[] {
-  const raw = cfExtra(p)["cfImageCells"];
+  const raw = cfValues(p)["cfImageCells"];
   if (Array.isArray(raw)) return raw.map((v) => (typeof v === "string" ? v : null));
   const cells: (string | null)[] = Array(24).fill(null);
   const put = (type: string, start: number, count: number) => {
@@ -219,7 +220,7 @@ const cfBanner = (dir: "↓↓" | "↑↑", n: number) =>
 function cfShippingBox(p: ProductFull): string {
   const arrival = cfArrival(p);
   const arrivalText = exs(p, "arrivalText"); // 入荷待ち文言(7列)
-  const identRaw = cfExtra(p)["identNo"];
+  const identRaw = cfValues(p)["identNo"];
   const ident = typeof identRaw === "number" ? identRaw : null;
   let out = "";
   const reserveComment = arrivalText
@@ -498,7 +499,7 @@ export function cfComment14(p: ProductFull, _modelConcat?: string): string {
   const boltImg = (file: string, h: number) =>
     `  <dd class="inst_bolt"><img class="lazyload" src="${LAZY_SRC}" data-src="https://www.fazoo.biz/cf_img/products_detail/${file}" alt="ネジ" width="24" height="${h}"></dd>\r\n`;
   // 空白のみのセルは入力なし(業務確認 No.6。VBAの「= ""」判定は再現しない。生セル subIndividualCell を優先)
-  const subIndividualSet = "subIndividualCell" in cfExtra(p) ? exs(p, "subIndividualCell").trim() !== "" : !!subIndividual?.trim();
+  const subIndividualSet = "subIndividualCell" in cfValues(p) ? exs(p, "subIndividualCell").trim() !== "" : !!subIndividual?.trim();
   if (!subIndividualSet && !cfIsSingleOption(p)) {
     if (t1 === "○") {
       body +=
@@ -729,7 +730,7 @@ function roundExactTimes10(x: number): number {
 
 // ================= Set型番連結(lRow, 2) F付き型番 =================
 function cfVariationModels(p: ProductFull): [string, string, string] {
-  const v = cfExtra(p)["cfVariationModels"];
+  const v = cfValues(p)["cfVariationModels"];
   const a = Array.isArray(v) ? v : [];
   return [0, 1, 2].map((i) => (typeof a[i] === "string" ? (a[i] as string) : "")) as [string, string, string];
 }
@@ -774,7 +775,7 @@ function installIndex(p: ProductFull): number {
   return i < 0 ? 0 : i + 1;
 }
 function variationOpts(p: ProductFull): [string, string, string] {
-  const v = cfExtra(p)["variationOptsRaw"];
+  const v = cfValues(p)["variationOptsRaw"];
   if (Array.isArray(v)) return [0, 1, 2].map((i) => (typeof v[i] === "string" ? (v[i] as string) : "")) as [string, string, string];
   return [1, 2, 3].map((n) => p.variations.find((x) => x.variationNo === n)?.optionValue ?? "") as [string, string, string];
 }
@@ -1173,7 +1174,7 @@ export function cfComment13(p: ProductFull): string {
 
   // 設置事例(イメージ画像1〜10)
   const images = cells.slice(IMG_COL.I1, IMG_COL.I10 + 1).filter((v): v is string => !!v);
-  const exampleUrl = "exampleUrlRaw" in cfExtra(p) ? exs(p, "exampleUrlRaw") : (p.exampleUrl ?? "");
+  const exampleUrl = "exampleUrlRaw" in cfValues(p) ? exs(p, "exampleUrlRaw") : (p.exampleUrl ?? "");
   s += `<div id="example_block01" class="free_block01">\r\n`;
   if (images.length > 0) {
     s += `<h3 class="ttl_line01">設置事例</h3>\r\n<ul class="img_box01">\r\n`;

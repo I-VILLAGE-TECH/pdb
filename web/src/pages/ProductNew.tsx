@@ -1,173 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { api, CATEGORY_LABEL, CF_ARRIVAL_OPTIONS, KIND_LABEL, Maker, STATUS_LABEL } from "../lib/api";
+import { api, CATEGORY_LABEL, CF_ARRIVAL_OPTIONS, KIND_LABEL, Maker, Product, STATUS_LABEL } from "../lib/api";
+import { FieldGrid, useMasterValues } from "../components/FieldGrid";
+import {
+  FAN_FIELDS,
+  LIGHTING_FIELDS,
+  PL_ROW_IMAGE_SLOTS,
+  PL_ROW_SECTIONS,
+  PRODUCT_SECTIONS,
+  fieldsOf,
+  rowImagePayload,
+  toPayload,
+  toState,
+  type FormState,
+} from "../lib/productFields";
 
-// フィールド定義（type: text/number/date/checkbox/textarea、master: 入力候補のマスタ種別）
-type Field = {
-  key: string;
-  label: string;
-  type?: "text" | "number" | "date" | "checkbox" | "textarea";
-  master?: string;
-  placeholder?: string;
-};
-
-const PRODUCT_SECTIONS: Array<{ title: string; fields: Field[] }> = [
-  {
-    title: "基本情報",
-    fields: [
-      { key: "summary", label: "商品概要" },
-      { key: "modelNumber", label: "本体型番" },
-      { key: "combinationModel", label: "組み合わせ型番" },
-      { key: "janCode", label: "JANコード" },
-      { key: "statusNote", label: "状態メモ（入荷待ち文言等）" },
-      { key: "successorModel", label: "後継機種" },
-      { key: "releaseDate", label: "発売日", type: "date" },
-    ],
-  },
-  {
-    title: "価格",
-    fields: [
-      { key: "cost", label: "仕入値(税抜)", type: "number" },
-      { key: "costInTax", label: "仕入値(税込)", type: "number" },
-      { key: "listPriceExTax", label: "定価(税抜)", type: "number" },
-      { key: "listPriceInTax", label: "定価(税込)", type: "number" },
-      { key: "isOpenPrice", label: "オープン価格", type: "checkbox" },
-      { key: "sellingPriceExTax", label: "販売価格(税抜)", type: "number" },
-      { key: "sellingPrice", label: "販売価格(税込)", type: "number" },
-      { key: "totalPrice", label: "合計販売価格(税込)", type: "number" },
-      { key: "priceControlled", label: "価格統制", type: "checkbox" },
-      { key: "pointRate", label: "ポイント", type: "number" },
-      { key: "supplier", label: "仕入先", master: "supplier" },
-      { key: "shippingEstimate", label: "送料目安", type: "number" },
-    ],
-  },
-  {
-    title: "寸法・共通",
-    fields: [
-      { key: "widthMm", label: "幅(mm)", type: "number" },
-      { key: "depthMm", label: "奥行(mm)", type: "number" },
-      { key: "heightMm", label: "高さ(mm)", type: "number" },
-      { key: "height2Mm", label: "高さ2(mm)", type: "number" },
-      { key: "totalHeightMinMm", label: "全高最低(mm)", type: "number" },
-      { key: "totalHeightMaxMm", label: "全高最高(mm)", type: "number" },
-      { key: "weightKg", label: "重量(kg)", type: "number" },
-      { key: "warranty", label: "保証期間", master: "warranty" },
-      { key: "moneyBackDays", label: "返金保証(日)", type: "number" },
-      { key: "countryOfOrigin", label: "生産国" },
-      { key: "goodDesignYear", label: "GoodDesign受賞年", type: "number" },
-      { key: "bodyColor", label: "本体カラー（PLはメーカー独自のカラー名）", master: "body_color" },
-      { key: "colorCategory", label: "カテゴリ（カラー）（PL）", master: "color_category" },
-    ],
-  },
-  {
-    title: "文章",
-    fields: [
-      { key: "comment", label: "商品コメント（メイン紹介文）", type: "textarea" },
-      { key: "detail", label: "機能詳細（サブ紹介文）", type: "textarea" },
-    ],
-  },
-  {
-    title: "運用",
-    fields: [
-      { key: "isNew", label: "新着", type: "checkbox" },
-      { key: "isRecommended", label: "おすすめ", type: "checkbox" },
-      { key: "isSameDayShipping", label: "即日発送", type: "checkbox" },
-      { key: "sortNo", label: "並び順番号", type: "number" },
-      { key: "shippingLeadTime", label: "通常出荷納期" },
-      { key: "fsShippingPattern", label: "FS送料パターン" },
-      { key: "relatedProducts", label: "関連商品" },
-      { key: "exampleUrl", label: "事例写真URL" },
-      { key: "memo", label: "メモ", type: "textarea" },
-      { key: "note", label: "手書き欄・備考", type: "textarea" },
-      { key: "inputBy", label: "入力者" },
-    ],
-  },
-];
-
-const LIGHTING_FIELDS: Field[] = [
-  { key: "installationType", label: "取付タイプ", master: "installation_type" },
-  { key: "bulbType", label: "電球タブ（非調光/調光…）" },
-  { key: "bulbKind", label: "電球種類（LED/白熱球）" },
-  { key: "initialBulbType", label: "初期電球種類" },
-  { key: "bulbColor", label: "電球色", master: "bulb_color" },
-  { key: "bulbBase", label: "口金", master: "bulb_base" },
-  { key: "mainBulbCount", label: "メイン電球数", type: "number" },
-  { key: "subBulb", label: "サブ電球" },
-  { key: "bulbReplacement", label: "電球交換（同梱/一体型/無し）" },
-  { key: "bundledBulbModel", label: "組み合わせ電球型番" },
-  { key: "brightnessLm", label: "明るさ(lm)" },
-  { key: "colorTempLow", label: "色温度1(K)", type: "number" },
-  { key: "colorTempHigh", label: "色温度2(K)", type: "number" },
-  { key: "raValue", label: "Ra値", type: "number" },
-  { key: "wattEquivalent", label: "W相当" },
-  { key: "wattEquivalentTable", label: "テーブルサイズ別W相当" },
-  { key: "dimmingMethod", label: "調光方法" },
-  { key: "stepSwitching", label: "段階切替", type: "checkbox" },
-  { key: "pullSwitch", label: "プルスイッチ式", type: "checkbox" },
-  { key: "remoteIncluded", label: "リモコン付属", type: "checkbox" },
-  { key: "inclinedCeiling", label: "傾斜対応(n度)" },
-  { key: "highCeiling", label: "高所天井向け", type: "checkbox" },
-  { key: "cordStorage", label: "コード収納" },
-  { key: "attachableCount", label: "取付可能数", type: "number" },
-  { key: "tatami", label: "畳数" },
-  { key: "roomWholeLighting", label: "部屋全体照明", type: "checkbox" },
-  { key: "material", label: "素材", master: "material" },
-];
-
-const FAN_FIELDS: Field[] = [
-  { key: "motorType", label: "モーター(AC/DC)", master: "motor_type" },
-  { key: "bladeCount", label: "羽根枚数", type: "number" },
-  { key: "windSpeed", label: "風速(m/sec)", type: "number" },
-  { key: "windVolume", label: "風量(m3/min)", type: "number" },
-  { key: "rotationSpeed", label: "回転数(r/min)", type: "number" },
-  { key: "windLevels", label: "風量レベル", type: "number" },
-  { key: "powerConsumptionW", label: "消費電力W(モーター)", type: "number" },
-  { key: "extensionPipe", label: "延長パイプ" },
-  { key: "pipeVariation", label: "パイプバリエーション" },
-  { key: "mountType", label: "取付（直付/パイプ）" },
-  { key: "heightToBladeMm", label: "羽根までの高さ(mm)", type: "number" },
-  { key: "lightCount", label: "照明の数", type: "number" },
-  { key: "lightKind", label: "照明の種類" },
-  { key: "lightColor", label: "光色", master: "light_color" },
-  { key: "bladeColor1", label: "羽の色①" },
-  { key: "bladeColor2", label: "羽の色②" },
-  { key: "colorCategory", label: "カラー種別" },
-  { key: "rhythmMode", label: "リズム回転", type: "checkbox" },
-  { key: "dimming", label: "調光（有無NG）" },
-  { key: "remoteIncluded", label: "リモコン有無", type: "checkbox" },
-  { key: "batteryType", label: "電池の種類" },
-  { key: "batteryCount", label: "付属電池数", type: "number" },
-  { key: "brightnessLm", label: "照度(lm)", type: "number" },
-  { key: "wattEquivalent", label: "明るさW相当" },
-  { key: "tatamiFrom", label: "畳数(から)", type: "number" },
-  { key: "tatamiTo", label: "畳数(まで)", type: "number" },
-  { key: "angledCeiling", label: "斜め取り付け可否" },
-  { key: "fanGrade", label: "グレード" },
-];
-
-type FormState = Record<string, string | boolean>;
-
-function initState(fields: Field[]): FormState {
-  return Object.fromEntries(fields.map((f) => [f.key, f.type === "checkbox" ? false : ""]));
-}
-
-// フォーム値 → API送信値（数値変換・空はnull）
-function toPayload(fields: Field[], state: FormState): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const f of fields) {
-    const v = state[f.key];
-    if (f.type === "checkbox") {
-      out[f.key] = v === true;
-    } else if (f.type === "number") {
-      out[f.key] = v === "" ? null : Number(v);
-    } else if (f.type === "date") {
-      out[f.key] = v === "" ? null : new Date(`${v}T00:00:00+09:00`).toISOString();
-    } else {
-      out[f.key] = v === "" ? null : v;
-    }
-  }
-  return out;
-}
+type ParentKeys = { product: string[]; lighting: string[]; imageTypes: string[] };
 
 // 型番の採番(サーバーの lib/productCode.ts と同じ区分)
 type CodeProposal = { productCode: string; skuCode: string; seqNo: number; branchNo: number | null };
@@ -195,7 +43,8 @@ export function ProductNew() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [makers, setMakers] = useState<Maker[]>([]);
-  const [masterValues, setMasterValues] = useState<Record<string, string[]>>({});
+  const masterValues = useMasterValues();
+  const [parentKeys, setParentKeys] = useState<ParentKeys>({ product: [], lighting: [], imageTypes: [] });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -208,9 +57,13 @@ export function ProductNew() {
     status: "ACTIVE",
   });
   const allProductFields = useMemo(() => PRODUCT_SECTIONS.flatMap((s) => s.fields), []);
-  const [form, setForm] = useState<FormState>(() => initState(allProductFields));
-  const [lighting, setLighting] = useState<FormState>(() => initState(LIGHTING_FIELDS));
-  const [fan, setFan] = useState<FormState>(() => initState(FAN_FIELDS));
+  const rowFields = useMemo(() => fieldsOf(PL_ROW_SECTIONS, "PL"), []);
+  const [form, setForm] = useState<FormState>(() => toState(allProductFields, null));
+  const [lighting, setLighting] = useState<FormState>(() => toState(LIGHTING_FIELDS, null));
+  const [fan, setFan] = useState<FormState>(() => toState(FAN_FIELDS, null));
+  // PL の親の行(V01)。台帳と同じく、寸法・電球・定価などは行で入れ、商品の値は保存のときサーバーが行から作る
+  const [row, setRow] = useState<FormState>(() => toState(rowFields, { listed: true, rowKind: "単品" }));
+  const [rowImages, setRowImages] = useState<Record<string, string>>({});
 
   // 型番は「型番を決める項目」を入れると自動で決まる(サーバーで採番)。台帳に無い形の型番だけ手で入れる
   // 形式は商品種別で決まる(シーリングファンは CF、ペンダントライトは PL)
@@ -261,66 +114,18 @@ export function ProductNew() {
 
   useEffect(() => {
     api<Maker[]>("/api/makers").then(setMakers).catch(() => {});
-    api<Array<{ type: string; value: string; active: boolean }>>("/api/masters?activeOnly=1")
-      .then((items) => {
-        const grouped: Record<string, string[]> = {};
-        for (const i of items) (grouped[i.type] ??= []).push(i.value);
-        setMasterValues(grouped);
-      })
-      .catch(() => {});
+    api<ParentKeys>("/api/products/pl-parent-keys").then(setParentKeys).catch(() => {});
   }, []);
 
-  function renderField(
-    f: Field,
-    state: FormState,
-    setState: React.Dispatch<React.SetStateAction<FormState>>
-  ) {
-    const set = (v: string | boolean) => setState((s) => ({ ...s, [f.key]: v }));
-    if (f.type === "checkbox") {
-      return (
-        <label key={f.key} className="checkbox-filter" style={{ alignSelf: "end", paddingBottom: 8 }}>
-          <input
-            type="checkbox"
-            checked={state[f.key] === true}
-            onChange={(e) => set(e.target.checked)}
-          />
-          {f.label}
-        </label>
-      );
-    }
-    if (f.type === "textarea") {
-      return (
-        <div key={f.key} style={{ gridColumn: "1 / -1" }}>
-          <label>{f.label}</label>
-          <textarea
-            value={(state[f.key] as string) ?? ""}
-            onChange={(e) => set(e.target.value)}
-            style={{ width: "100%", minHeight: 70 }}
-          />
-        </div>
-      );
-    }
-    const listId = f.master ? `master-${f.master}` : undefined;
-    return (
-      <div key={f.key}>
-        <label>{f.label}</label>
-        <input
-          type={f.type === "number" ? "number" : f.type === "date" ? "date" : "text"}
-          list={listId}
-          value={(state[f.key] as string) ?? ""}
-          placeholder={f.placeholder}
-          onChange={(e) => set(e.target.value)}
-        />
-        {listId && (
-          <datalist id={listId}>
-            {(masterValues[f.master!] ?? []).map((v) => (
-              <option key={v} value={v} />
-            ))}
-          </datalist>
-        )}
-      </div>
-    );
-  }
+  const isPl = scheme === "PL";
+  // PL で親の行から作る商品の値は、商品の欄には出さない(親の行の欄で入れる)
+  const parentProduct = useMemo(() => new Set(isPl ? [...parentKeys.product, "name"] : []), [isPl, parentKeys]);
+  const parentLighting = useMemo(() => new Set(isPl ? [...parentKeys.lighting, "tags.color", "tags.shape"] : []), [isPl, parentKeys]);
+  const sections = PRODUCT_SECTIONS.map((s) => ({
+    ...s,
+    fields: s.fields.filter((f) => (!f.book || f.book === scheme) && !parentProduct.has(f.key) && !(isFan && f.key === "statusNote")),
+  })).filter((s) => s.fields.length > 0);
+  const lightingFields = LIGHTING_FIELDS.filter((f) => !parentLighting.has(f.key));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -333,22 +138,28 @@ export function ProductNew() {
         throw new Error(proposalError || "型番を決める項目(メーカー・" + (scheme === "PL" ? "型番用カラーなど" : "シリーズ記号など") + ")を入れてください");
       }
       if (!useNumbering && !head.productCode.trim()) throw new Error("型番を入れてください");
+      // 親の行は製品識別で決まる(現行マクロと同じ)。新規登録の1行目は 単品 か 親バリエーション
+      if (isPl && row.rowKind !== "単品" && row.rowKind !== "親バリエーション") {
+        throw new Error("親の行の製品識別［P］は「単品」か「親バリエーション」にしてください");
+      }
       const payload: Record<string, unknown> = {
         ...(useNumbering ? { numbering: numberingPayload() } : { productCode: head.productCode.trim() }),
         ...codeFieldsPayload(),
         category: head.category,
         productKind: head.productKind,
-        name: head.name,
+        // PL の商品名は親の行(イメージ名・掲載用型番)から作る。登録のときは仮に入れ、行の保存で置き換わる
+        name: isPl ? String(row.rowName || row.rowDisplayModel || "").trim() || "（型番）" : head.name,
         makerId: head.makerId ? Number(head.makerId) : null,
         status: head.status,
-        ...toPayload(allProductFields, form),
+        ...toPayload(sections.flatMap((s) => s.fields), form),
       };
-      if (isLighting) payload.lightingAttrs = { ...toPayload(LIGHTING_FIELDS, lighting), installationCode: plNum.mount };
+      if (isLighting) payload.lightingAttrs = { ...toPayload(lightingFields, lighting), ...(isPl ? {} : { installationCode: plNum.mount }) };
       if (isFan) payload.fanAttrs = toPayload(FAN_FIELDS, fan);
       const created = await api<{ id: number; productCode: string }>("/api/products", {
         method: "POST",
         body: JSON.stringify(payload),
       });
+      if (isPl) await saveParentRow(created);
       if (useNumbering && created.productCode !== proposal?.productCode) {
         window.alert(`入力中にほかの商品が登録されたため、型番は ${created.productCode} で登録しました。`);
       }
@@ -358,6 +169,23 @@ export function ProductNew() {
       window.scrollTo({ top: 0 });
     } finally {
       setSaving(false);
+    }
+  }
+
+  // 登録のときに作られた V01(親の行)に行の値・画像を入れる。サーバーが取込と同じ変換で商品の値を作る
+  async function saveParentRow(created: { id: number; productCode: string }) {
+    const product = await api<Product>(`/api/products/${created.id}`);
+    const v1 = product.variations.find((v) => v.isRepresentative) ?? product.variations[0];
+    if (!v1) return;
+    const body = toPayload(rowFields, { ...row, installEdw: row.installEdw || plNum.mount });
+    if (body.skuCode == null) delete body.skuCode;
+    body.stockQty = 0;
+    body.imageName = rowImages.MAIN1?.trim() || null;
+    await api(`/api/products/${created.id}/variations/${v1.id}`, { method: "PUT", body: JSON.stringify(body) });
+    await api(`/api/products/${created.id}/variations/${v1.id}/images`, { method: "PUT", body: JSON.stringify(rowImagePayload(rowImages)) });
+    // イメージ名・掲載用型番が空なら、台帳と同じく商品名は型番
+    if (!body.rowName && !body.rowDisplayModel) {
+      await api(`/api/products/${created.id}`, { method: "PUT", body: JSON.stringify({ name: created.productCode }) });
     }
   }
 
@@ -503,14 +331,12 @@ export function ProductNew() {
                 ))}
               </select>
             </div>
-            <div style={{ gridColumn: "span 2" }}>
-              <label>商品名 *</label>
-              <input
-                required
-                value={head.name}
-                onChange={(e) => setHead({ ...head, name: e.target.value })}
-              />
-            </div>
+            {!isPl && (
+              <div style={{ gridColumn: "span 2" }}>
+                <label>商品名 *</label>
+                <input required value={head.name} onChange={(e) => setHead({ ...head, name: e.target.value })} />
+              </div>
+            )}
             <div>
               <label>ステータス</label>
               {isFan ? (
@@ -541,31 +367,61 @@ export function ProductNew() {
           </div>
         </div>
 
-        {PRODUCT_SECTIONS.map((section) => (
+        {isPl && (
+          <div className="panel">
+            <h3 style={{ marginTop: 0 }}>親の行（V01・台帳の1行目）</h3>
+            <div className="muted" style={{ marginBottom: 8 }}>
+              商品名（イメージ名、空なら掲載用型番・型番）・寸法・電球・定価などは、この行の値から作られます
+            </div>
+            {PL_ROW_SECTIONS.map((section) => (
+              <div key={section.title} style={{ marginBottom: 12 }}>
+                <h4 style={{ margin: "8px 0" }}>{section.title}</h4>
+                <FieldGrid
+                  fields={section.fields.filter((f) => f.key !== "skuCode")}
+                  state={row}
+                  onChange={(k, v) => setRow((s) => ({ ...s, [k]: v }))}
+                  idPrefix="row"
+                />
+              </div>
+            ))}
+            <h4 style={{ margin: "8px 0" }}>行ごとの画像（ファイル名）</h4>
+            <div className="form-grid">
+              {PL_ROW_IMAGE_SLOTS.flatMap((slot) =>
+                Array.from({ length: slot.count }, (_, i) => {
+                  const key = `${slot.imageType}${i + 1}`;
+                  return (
+                    <div key={key}>
+                      <label>
+                        {slot.prefix}
+                        {String(i + 1).padStart(2, "0")}
+                      </label>
+                      <input value={rowImages[key] ?? ""} onChange={(e) => setRowImages((s) => ({ ...s, [key]: e.target.value }))} />
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {sections.map((section) => (
           <div className="panel" key={section.title}>
             <h3 style={{ marginTop: 0 }}>{section.title}</h3>
-            <div className="form-grid">
-              {section.fields
-                // CF の状態メモ(C 列)は上の「ステータス」で選ぶ
-                .filter((f) => !(isFan && f.key === "statusNote"))
-                .map((f) => renderField(f, form, setForm))}
-            </div>
+            <FieldGrid fields={section.fields} state={form} onChange={(k, v) => setForm((s) => ({ ...s, [k]: v }))} idPrefix="p" />
           </div>
         ))}
 
         {isLighting && (
           <div className="panel">
             <h3 style={{ marginTop: 0 }}>照明属性</h3>
-            <div className="form-grid">
-              {LIGHTING_FIELDS.map((f) => renderField(f, lighting, setLighting))}
-            </div>
+            <FieldGrid fields={lightingFields} state={lighting} onChange={(k, v) => setLighting((s) => ({ ...s, [k]: v }))} idPrefix="l" />
           </div>
         )}
 
         {isFan && (
           <div className="panel">
             <h3 style={{ marginTop: 0 }}>ファン属性</h3>
-            <div className="form-grid">{FAN_FIELDS.map((f) => renderField(f, fan, setFan))}</div>
+            <FieldGrid fields={FAN_FIELDS} state={fan} onChange={(k, v) => setFan((s) => ({ ...s, [k]: v }))} idPrefix="fan" />
           </div>
         )}
 

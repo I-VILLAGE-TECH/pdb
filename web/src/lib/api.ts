@@ -65,6 +65,13 @@ export type Variation = {
   stockQty: number;
   price: number | null;
   isRepresentative: boolean;
+  listed?: boolean;
+  rowKind?: string | null; // PL の製品識別(単品/親バリエーション/子バリエーション)
+  rowDisplayModel?: string | null;
+  bulbColor?: string | null;
+  listPriceExTax?: number | null;
+  images?: Array<{ imageType: string; sortNo: number; fileName: string }>; // 行ごとの画像(PL)
+  [key: string]: unknown; // 台帳の行のそのほかの項目(lib/productFields.ts の PL_ROW_SECTIONS)
 };
 
 export type Product = {
@@ -135,7 +142,13 @@ export type Product = {
     sortNo: number;
     fileName: string;
     url: string | null;
+    altText?: string | null;
+    linkUrl?: string | null;
+    title?: string | null;
   }>;
+  otherSheet?: boolean;
+  channelPrices?: Array<{ channelId: number; price: number; channel: { code: string; name: string } }>;
+  [key: string]: unknown; // そのほかの項目(lib/productFields.ts の PRODUCT_SECTIONS)
   lightingAttrs?: Record<string, unknown> | null;
   fanAttrs?: Record<string, unknown> | null;
   setComponents?: Array<{

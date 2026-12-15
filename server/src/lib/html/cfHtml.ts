@@ -1,12 +1,13 @@
 // シーリングファンの製品画像HTML(original/)・SPEC HTML(spec/)
 // 現行マクロ ceilingfan/modules/original_JPG.bas の Set_originalJPG_TEXT と spec.bas の Set_SpecTEXT。
 // タイトル・Description・キーワードは futureshop 商品CSVと同じ共通関数(商品ページタイトル 等)を使う。
-// セル値は取込時に保持した生セル(products.extra.specCells。キーは実シートの列番号)を VBA と同じ規則で連結する
+// セル値は商品のカラムを台帳のセルの形にしたもの(lib/cfColumnValues.ts の specCells。キーは実シートの列番号)を VBA と同じ規則で連結する
 import type { Prisma } from "@prisma/client";
 import { cfPageTitle, cfImgFolder } from "../fsCfComments.js";
 import { cfDescription, cfPageKeywords } from "../fsCfGoods.js";
 import { vbEq, vbFormatYen, vbPositive, vbStr, writeLines, type CellValue } from "./vb.js";
 import type { HtmlFile } from "./plSpecHtml.js";
+import { cfColumnValues } from "../cfColumnValues.js";
 
 type ProductFull = Prisma.ProductGetPayload<{
   include: {
@@ -25,7 +26,7 @@ const ORIGINAL_TEXT_ROW = 150;
 const SPEC_TEXT_ROW = 250;
 
 function cells(p: ProductFull): Record<string, CellValue> {
-  return (((p.extra ?? {}) as Record<string, unknown>).specCells ?? {}) as Record<string, CellValue>;
+  return cfColumnValues(p).specCells as Record<string, CellValue>;
 }
 
 // 出力対象: 商品登録フラグが ○ △ ■ ● の行

@@ -1420,3 +1420,11 @@ button.export-close-button:hover {
   top: 0;
   z-index: 1;
 }
+
+/* 表示だけの欄(詳細を見ているとき・PL の親の行から作る値)は入力欄と見分けられるようにする */
+.form-grid input[readonly],
+.form-grid textarea[readonly],
+.form-grid select:disabled {
+  background: #f3f4f6;
+  color: #4b5563;
+}

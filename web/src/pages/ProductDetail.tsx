@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { LoadingStatus } from "../components/Loading";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -14,85 +14,39 @@ import {
   yen,
 } from "../lib/api";
 import { Modal } from "../components/filters";
+import { FieldGrid } from "../components/FieldGrid";
+import { RowEditor } from "../components/RowEditor";
+import { FAN_FIELDS, LIGHTING_FIELDS, PRODUCT_SECTIONS, fieldsOf, toPayload, toState, type FormState } from "../lib/productFields";
 
 const IMAGE_TYPE_OPTIONS: Array<[string, string]> = [
   ["MAIN", "メイン画像"],
   ["IMAGE", "イメージ画像"],
   ["SIZE", "サイズ画像"],
   ["FUNCTION", "機能画像"],
+  ["FEATURE", "特徴画像"],
   ["REMOTE", "リモコン画像"],
   ["ACCESSORY", "付属品画像"],
   ["LIST", "一覧画像"],
   ["BANNER", "バナー"],
   ["AD", "広告画像"],
+  ["ORIGINAL", "製品画像(オリジナル)"],
 ];
 
-// 拡張属性の表示ラベル
-const LIGHTING_LABELS: Record<string, string> = {
-  bulbType: "電球タブ",
-  bulbKind: "電球種類",
-  initialBulbType: "初期電球",
-  bulbColor: "電球色",
-  bulbBase: "口金",
-  mainBulbCount: "メイン電球数",
-  bulbReplacement: "電球交換",
-  brightnessLm: "明るさ(lm)",
-  colorTempLow: "色温度1(K)",
-  colorTempHigh: "色温度2(K)",
-  raValue: "Ra",
-  wattEquivalent: "W相当",
-  dimmingMethod: "調光方法",
-  installationType: "取付タイプ",
-  inclinedCeiling: "傾斜対応",
-  cordStorage: "コード収納",
-  tatami: "畳数",
-  material: "素材",
-};
+// セット構成の役割(CF: 台帳の セット型番 ファン〜オプション / PL: 組み合わせ電球・組み合わせ製品)
+const ROLE_OPTIONS: Array<[string, string]> = [
+  ["FAN", "ファン"],
+  ["LIGHT", "照明"],
+  ["PIPE", "パイプ"],
+  ["FLANGE", "フランジ"],
+  ["REMOTE", "リモコン"],
+  ["BLADE", "羽根"],
+  ["OPTION", "オプション"],
+  ["BULB", "電球"],
+  ["PRODUCT", "組み合わせ製品"],
+];
 
-const FAN_LABELS: Record<string, string> = {
-  motorType: "AC/DC",
-  bladeCount: "羽枚数",
-  windSpeed: "風速(m/s)",
-  windVolume: "風量(m3/min)",
-  rotationSpeed: "回転数(r/min)",
-  windLevels: "風量レベル",
-  powerConsumptionW: "消費電力(W)",
-  extensionPipe: "延長パイプ",
-  mountType: "取付",
-  heightToBladeMm: "羽根まで高さ(mm)",
-  lightCount: "照明数",
-  lightKind: "照明種類",
-  lightColor: "光色",
-  bladeColor1: "羽の色①",
-  bladeColor2: "羽の色②",
-  batteryType: "電池",
-  brightnessLm: "照度(lm)",
-  tatamiFrom: "畳数(から)",
-  tatamiTo: "畳数(まで)",
-  angledCeiling: "斜め取付",
-  fanGrade: "グレード",
-};
-
-function AttrsTable({ attrs, labels }: { attrs: Record<string, unknown>; labels: Record<string, string> }) {
-  const rows = Object.entries(labels)
-    .map(([key, label]) => ({ label, value: attrs[key] }))
-    .filter((r) => r.value !== null && r.value !== undefined && r.value !== "" && r.value !== false);
-  if (rows.length === 0) return <div className="muted">データなし</div>;
-  return (
-    <table>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.label}>
-            <td style={{ width: 180 }} className="muted">
-              {r.label}
-            </td>
-            <td>{String(r.value)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
+type ParentKeys = { product: string[]; lighting: string[]; imageTypes: string[] };
+const PARENT_NOTE = "親の行から";
 
 export function ProductDetail() {
   const [openedAt] = useState(() => Date.now());
@@ -100,103 +54,95 @@ export function ProductDetail() {
   const navigate = useNavigate();
   const [product, setProduct] = useState<Product | null>(null);
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState<Record<string, string>>({});
-  // CF の状態は台帳 C 列「入荷予定」の値で持つ(要望3)
-  const isCf = product?.category === "CEILING_FAN";
   const [saving, setSaving] = useState(false);
+  const [parentKeys, setParentKeys] = useState<ParentKeys>({ product: [], lighting: [], imageTypes: [] });
+
+  const load = useCallback(() => {
+    api<Product>(`/api/products/${id}`)
+      .then(setProduct)
+      .catch((e) => setError(e.message));
+  }, [id]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  useEffect(() => {
+    api<ParentKeys>("/api/products/pl-parent-keys").then(setParentKeys).catch(() => {});
+  }, []);
+
+  const isCf = product?.category === "CEILING_FAN" && !isPlCode(product.productCode);
+  const isPl = product ? isPlCode(product.productCode) : false;
+  const book: "PL" | "CF" = isPl ? "PL" : "CF";
+  const productFields = useMemo(() => fieldsOf(PRODUCT_SECTIONS, book), [book]);
+  // PL の商品の値のうち、親の行(代表のバリエーション)から作るもの(台帳と同じく行で入力する)
+  const lockedProduct = useMemo(() => new Set(isPl ? [...parentKeys.product, "name"] : []), [isPl, parentKeys]);
+  const lockedLighting = useMemo(() => new Set(isPl ? [...parentKeys.lighting, "tags.color", "tags.shape"] : []), [isPl, parentKeys]);
+  const parentImageTypes = useMemo(() => new Set(isPl ? parentKeys.imageTypes : []), [isPl, parentKeys]);
+
+  // ---- 商品の編集 ----
+  const [editing, setEditing] = useState(false);
+  const [head, setHead] = useState({ name: "", status: "", statusNote: "" });
+  const [form, setForm] = useState<FormState>({});
+  const [lighting, setLighting] = useState<FormState>({});
+  const [fan, setFan] = useState<FormState>({});
   const [suppliers, setSuppliers] = useState<string[]>([]);
-
-  // バリエーション（子SKU）の追加・編集モーダル
-  type VariationForm = {
-    id: number | null;
-    variationNo: number;
-    axisName: string;
-    optionValue: string;
-    modelNumber: string;
-    janCode: string;
-    price: string;
-    stockQty: string;
-    isRepresentative: boolean;
-  };
-  const [variationModal, setVariationModal] = useState<VariationForm | null>(null);
-
-  // 画像アップロード
-  const [imageType, setImageType] = useState("MAIN");
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
-
   useEffect(() => {
     api<Array<{ value: string }>>("/api/masters?type=supplier&activeOnly=1")
       .then((items) => setSuppliers(items.map((i) => i.value)))
       .catch(() => {});
   }, []);
 
-  function openAddVariation() {
+  // 表示用(編集していないときは今の値を出す)
+  const viewForm = useMemo(() => (product ? toState(productFields, product) : {}), [product, productFields]);
+  const viewLighting = useMemo(() => toState(LIGHTING_FIELDS, product?.lightingAttrs), [product]);
+  const viewFan = useMemo(() => toState(FAN_FIELDS, product?.fanAttrs), [product]);
+  const allKeys = (fields: Array<{ key: string }>) => new Set(fields.map((f) => f.key));
+
+  function startEdit() {
     if (!product) return;
-    const nextNo = Math.max(0, ...product.variations.map((v) => v.variationNo)) + 1;
-    setVariationModal({
-      id: null,
-      variationNo: nextNo,
-      axisName: product.variations[0]?.axisName ?? "",
-      optionValue: "",
-      modelNumber: "",
-      janCode: "",
-      price: "",
-      stockQty: "0",
-      isRepresentative: false,
-    });
+    setHead({ name: product.name ?? "", status: product.status, statusNote: product.statusNote ?? "" });
+    setForm(viewForm);
+    setLighting(viewLighting);
+    setFan(viewFan);
+    setEditing(true);
   }
 
-  function openEditVariation(v: Variation) {
-    setVariationModal({
-      id: v.id,
-      variationNo: v.variationNo,
-      axisName: v.axisName ?? "",
-      optionValue: v.optionValue ?? "",
-      modelNumber: v.modelNumber ?? "",
-      janCode: v.janCode ?? "",
-      price: v.price?.toString() ?? "",
-      stockQty: String(v.stockQty),
-      isRepresentative: v.isRepresentative,
-    });
-  }
-
-  async function saveVariation(e: React.FormEvent) {
-    e.preventDefault();
-    if (!variationModal) return;
+  async function save() {
+    if (!product) return;
     setSaving(true);
     setError("");
     try {
-      const payload = {
-        variationNo: variationModal.variationNo,
-        axisName: variationModal.axisName || null,
-        optionValue: variationModal.optionValue || null,
-        modelNumber: variationModal.modelNumber || null,
-        janCode: variationModal.janCode || null,
-        price: variationModal.price === "" ? null : Number(variationModal.price),
-        stockQty: Number(variationModal.stockQty) || 0,
-        isRepresentative: variationModal.isRepresentative,
+      const editable = (fields: typeof productFields, locked: Set<string>) => fields.filter((f) => !locked.has(f.key));
+      const payload: Record<string, unknown> = {
+        ...toPayload(
+          editable(productFields, lockedProduct).filter((f) => !(isCf && f.key === "statusNote")),
+          form,
+          product
+        ),
+        ...(isPl ? {} : { name: head.name }),
+        // CF は C 列「入荷予定」を送る(状態はサーバーが C 列の値から決める)
+        ...(isCf ? { statusNote: head.statusNote || null } : { status: head.status }),
       };
-      if (variationModal.id) {
-        await api(`/api/products/${id}/variations/${variationModal.id}`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        });
-      } else {
-        await api(`/api/products/${id}/variations`, {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-      }
-      setVariationModal(null);
+      if (product.lightingAttrs || isPl) payload.lightingAttrs = toPayload(editable(LIGHTING_FIELDS, lockedLighting), lighting, product.lightingAttrs);
+      if (product.fanAttrs || isCf) payload.fanAttrs = toPayload(FAN_FIELDS, fan, product.fanAttrs);
+      await api(`/api/products/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+      setEditing(false);
       load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      window.scrollTo({ top: 0 });
     } finally {
       setSaving(false);
     }
   }
+
+  async function remove() {
+    if (!confirm("この商品を削除（非表示）にしますか？")) return;
+    await api(`/api/products/${id}`, { method: "DELETE" });
+    navigate("/products");
+  }
+
+  // ---- バリエーション(台帳の行) ----
+  const [rowModal, setRowModal] = useState<{ variation: Variation | null } | null>(null);
 
   async function removeVariation(v: { id: number; skuCode: string }) {
     if (!confirm(`バリエーション ${v.skuCode} を削除しますか？`)) return;
@@ -209,30 +155,106 @@ export function ProductDetail() {
     }
   }
 
+  async function updateStock(variationId: number, stockQty: number) {
+    try {
+      await api(`/api/products/${id}/variations/${variationId}/stock`, { method: "PATCH", body: JSON.stringify({ stockQty }) });
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // ---- セット構成 ----
+  const [setRows, setSetRows] = useState<Array<{ role: string; componentModel: string; qty: string }> | null>(null);
+  async function saveSetComponents() {
+    if (!setRows) return;
+    setError("");
+    try {
+      const items = setRows
+        .filter((r) => r.componentModel.trim() !== "")
+        .map((r) => ({ role: r.role, componentModel: r.componentModel.trim(), qty: Number(r.qty) || 1 }));
+      await api(`/api/products/${id}/set-components`, { method: "PUT", body: JSON.stringify(items) });
+      setSetRows(null);
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // ---- 連携先別の価格 ----
+  const [channels, setChannels] = useState<Array<{ code: string; name: string }>>([]);
+  const [prices, setPrices] = useState<Record<string, string> | null>(null);
+  useEffect(() => {
+    api<Array<{ code: string; name: string }>>("/api/channels").then(setChannels).catch(() => {});
+  }, []);
+  async function savePrices() {
+    if (!prices) return;
+    setError("");
+    try {
+      const items = Object.entries(prices)
+        .filter(([, v]) => v.trim() !== "")
+        .map(([channelCode, v]) => ({ channelCode, price: Number(v) }));
+      await api(`/api/products/${id}/channel-prices`, { method: "PUT", body: JSON.stringify(items) });
+      setPrices(null);
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // ---- 画像 ----
+  const [imageType, setImageType] = useState("MAIN");
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageSortNo, setImageSortNo] = useState("");
+  const [uploading, setUploading] = useState(false);
+  type ImageForm = { id: number | null; imageType: string; sortNo: string; fileName: string; linkUrl: string; title: string; altText: string };
+  const [imageModal, setImageModal] = useState<ImageForm | null>(null);
+  const imageTypeOptions = IMAGE_TYPE_OPTIONS.filter(([k]) => !parentImageTypes.has(k));
+
   async function uploadImage(e: React.FormEvent) {
     e.preventDefault();
     if (!imageFile) return;
     setUploading(true);
     setError("");
     try {
-      const form = new FormData();
-      form.append("file", imageFile);
-      form.append("imageType", imageType);
-      const res = await fetch(`/api/products/${id}/images`, {
-        method: "POST",
-        credentials: "same-origin",
-        body: form,
-      });
+      const fd = new FormData();
+      fd.append("file", imageFile);
+      fd.append("imageType", imageType);
+      if (imageSortNo) fd.append("sortNo", imageSortNo);
+      const res = await fetch(`/api/products/${id}/images`, { method: "POST", credentials: "same-origin", body: fd });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
       }
       setImageFile(null);
+      setImageSortNo("");
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function saveImage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!imageModal) return;
+    setError("");
+    try {
+      const body = {
+        imageType: imageModal.imageType,
+        ...(imageModal.sortNo ? { sortNo: Number(imageModal.sortNo) } : {}),
+        fileName: imageModal.fileName.trim(),
+        linkUrl: imageModal.linkUrl || null,
+        title: imageModal.title || null,
+        altText: imageModal.altText || null,
+      };
+      if (imageModal.id) await api(`/api/products/${id}/images/${imageModal.id}`, { method: "PUT", body: JSON.stringify(body) });
+      else await api(`/api/products/${id}/images/by-name`, { method: "POST", body: JSON.stringify(body) });
+      setImageModal(null);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -247,88 +269,16 @@ export function ProductDetail() {
     }
   }
 
-  const load = useCallback(() => {
-    api<Product>(`/api/products/${id}`)
-      .then(setProduct)
-      .catch((e) => setError(e.message));
-  }, [id]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  function startEdit() {
-    if (!product) return;
-    setForm({
-      name: product.name ?? "",
-      status: product.status,
-      statusNote: product.statusNote ?? "",
-      modelNumber: product.modelNumber ?? "",
-      janCode: product.janCode ?? "",
-      cost: product.cost?.toString() ?? "",
-      listPriceExTax: product.listPriceExTax?.toString() ?? "",
-      sellingPrice: product.sellingPrice?.toString() ?? "",
-      totalPrice: product.totalPrice?.toString() ?? "",
-      supplier: product.supplier ?? "",
-      comment: product.comment ?? "",
-      memo: product.memo ?? "",
-      note: product.note ?? "",
-    });
-    setEditing(true);
-  }
-
-  async function save() {
-    setSaving(true);
-    setError("");
-    try {
-      const numOrNull = (v: string) => (v === "" ? null : Number(v));
-      await api(`/api/products/${id}`, {
-        method: "PUT",
-        body: JSON.stringify({
-          name: form.name,
-          // CF は C 列「入荷予定」を送る(状態はサーバーが C 列の値から決める)
-          ...(isCf ? { statusNote: form.statusNote || null } : { status: form.status }),
-          modelNumber: form.modelNumber || null,
-          janCode: form.janCode || null,
-          cost: numOrNull(form.cost),
-          listPriceExTax: numOrNull(form.listPriceExTax),
-          sellingPrice: numOrNull(form.sellingPrice),
-          totalPrice: numOrNull(form.totalPrice),
-          supplier: form.supplier || null,
-          comment: form.comment || null,
-          memo: form.memo || null,
-          note: form.note || null,
-        }),
-      });
-      setEditing(false);
-      load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function updateStock(variationId: number, stockQty: number) {
-    try {
-      await api(`/api/products/${id}/variations/${variationId}/stock`, {
-        method: "PATCH",
-        body: JSON.stringify({ stockQty }),
-      });
-      load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  async function remove() {
-    if (!confirm("この商品を削除（非表示）にしますか？")) return;
-    await api(`/api/products/${id}`, { method: "DELETE" });
-    navigate("/products");
-  }
-
   if (error && !product) return <div className="error">{error}</div>;
   if (!product) return <LoadingStatus message="商品を読み込んでいます" startedAt={openedAt} />;
+
+  const fState = editing ? form : viewForm;
+  const lState = editing ? lighting : viewLighting;
+  const fanState = editing ? fan : viewFan;
+  const sectionsForBook = PRODUCT_SECTIONS.map((s) => ({ ...s, fields: s.fields.filter((f) => !f.book || f.book === book) })).filter(
+    (s) => s.fields.length > 0
+  );
+  const nextNo = Math.max(0, ...product.variations.map((v) => v.variationNo)) + 1;
 
   return (
     <div>
@@ -362,221 +312,134 @@ export function ProductDetail() {
       {error && <div className="error">{error}</div>}
 
       <div className="panel">
-        {editing ? (
-          <div>
-            <div className="form-grid">
-              <div>
-                <label>商品名</label>
-                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-              </div>
-              <div>
-                <label>ステータス</label>
-                {isCf ? (
-                  // CF は台帳 C 列「入荷予定」の値から選ぶ(一覧に無い文言はそのまま残せるように選択肢に足す)
-                  <select value={form.statusNote} onChange={(e) => setForm({ ...form, statusNote: e.target.value })}>
-                    {CF_ARRIVAL_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                    {form.statusNote && !CF_ARRIVAL_OPTIONS.some((o) => o.value === form.statusNote) && (
-                      <option value={form.statusNote}>{form.statusNote}（台帳の文言）</option>
-                    )}
-                  </select>
-                ) : (
-                  <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                    {Object.entries(STATUS_LABEL).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              <div>
-                <label>本体型番</label>
-                <input value={form.modelNumber} onChange={(e) => setForm({ ...form, modelNumber: e.target.value })} />
-              </div>
-              <div>
-                <label>JANコード</label>
-                <input value={form.janCode} onChange={(e) => setForm({ ...form, janCode: e.target.value })} />
-              </div>
-              <div>
-                <label>仕入値(税抜)</label>
-                <input type="number" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
-              </div>
-              <div>
-                <label>定価(税抜)</label>
-                <input
-                  type="number"
-                  value={form.listPriceExTax}
-                  onChange={(e) => setForm({ ...form, listPriceExTax: e.target.value })}
-                />
-              </div>
-              <div>
-                <label>販売価格(税込)</label>
-                <input
-                  type="number"
-                  value={form.sellingPrice}
-                  onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })}
-                />
-              </div>
-              <div>
-                <label>合計販売価格(税込)</label>
-                <input
-                  type="number"
-                  value={form.totalPrice}
-                  onChange={(e) => setForm({ ...form, totalPrice: e.target.value })}
-                />
-              </div>
-              <div>
-                <label>仕入先</label>
-                <input
-                  list="supplier-master"
-                  value={form.supplier}
-                  onChange={(e) => setForm({ ...form, supplier: e.target.value })}
-                />
-                <datalist id="supplier-master">
-                  {suppliers.map((s) => (
-                    <option key={s} value={s} />
-                  ))}
-                </datalist>
-              </div>
-            </div>
-            <div className="field" style={{ marginTop: 12 }}>
-              <label>商品コメント</label>
-              <textarea value={form.comment} onChange={(e) => setForm({ ...form, comment: e.target.value })} />
-            </div>
-            <div className="field">
-              <label>メモ</label>
-              <textarea value={form.memo} onChange={(e) => setForm({ ...form, memo: e.target.value })} />
-            </div>
-            <div className="field">
-              <label>手書き欄・備考</label>
-              <textarea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
-            </div>
+        <div className="form-grid">
+          <div style={{ gridColumn: "span 2" }}>
+            <label>商品名{isPl && `（${PARENT_NOTE}）`}</label>
+            <input
+              value={editing ? head.name : product.name}
+              readOnly={!editing || isPl}
+              onChange={(e) => setHead({ ...head, name: e.target.value })}
+            />
           </div>
-        ) : (
-          <table>
-            <tbody>
-              <tr>
-                <td className="muted" style={{ width: 160 }}>商品名</td>
-                <td>{product.name}</td>
-                <td className="muted" style={{ width: 160 }}>ステータス</td>
-                <td>
-                  {isCf
-                    ? `${cfArrivalLabel(product.statusNote)}（${STATUS_LABEL[product.status] ?? product.status}）`
-                    : STATUS_LABEL[product.status] ?? product.status}
-                </td>
-              </tr>
-              <tr>
-                <td className="muted">メーカー</td>
-                <td>{product.maker ? `${product.maker.nameJp}（${product.maker.makerCode}）` : "-"}</td>
-                <td className="muted">本体型番</td>
-                <td>{product.modelNumber ?? "-"}</td>
-              </tr>
-              <tr>
-                <td className="muted">JAN</td>
-                <td>{product.janCode ?? "-"}</td>
-                <td className="muted">仕入先</td>
-                <td>{product.supplier ?? "-"}</td>
-              </tr>
-              <tr>
-                <td className="muted">仕入値(税抜)</td>
-                <td>{yen(product.cost)}</td>
-                <td className="muted">定価(税抜)</td>
-                <td>{yen(product.listPriceExTax)}</td>
-              </tr>
-              <tr>
-                <td className="muted">販売価格(税込)</td>
-                <td>{yen(product.sellingPrice)}</td>
-                <td className="muted">合計販売価格</td>
-                <td>{yen(product.totalPrice)}</td>
-              </tr>
-              <tr>
-                <td className="muted">寸法</td>
-                <td>
-                  {[
-                    product.widthMm && `幅${product.widthMm}`,
-                    product.depthMm && `奥行${product.depthMm}`,
-                    product.heightMm && `高さ${product.heightMm}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" × ") || "-"}
-                  {product.weightKg ? ` / ${product.weightKg}kg` : ""}
-                </td>
-                <td className="muted">本体カラー</td>
-                <td>
-                  {product.bodyColor ?? "-"}
-                  {(product.colorCode || product.colorCategory) && (
-                    <span className="muted">
-                      {" "}(型番用 {product.colorCode ?? "-"} / カテゴリ {product.colorCategory ?? "-"})
-                    </span>
+          <div>
+            <label>ステータス</label>
+            {editing ? (
+              isCf ? (
+                // CF は台帳 C 列「入荷予定」の値から選ぶ(一覧に無い文言はそのまま残せるように選択肢に足す)
+                <select value={head.statusNote} onChange={(e) => setHead({ ...head, statusNote: e.target.value })}>
+                  {CF_ARRIVAL_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                  {head.statusNote && !CF_ARRIVAL_OPTIONS.some((o) => o.value === head.statusNote) && (
+                    <option value={head.statusNote}>{head.statusNote}（台帳の文言）</option>
                   )}
-                </td>
-              </tr>
-              {product.statusNote && !isCf && (
-                <tr>
-                  <td className="muted">状態メモ</td>
-                  <td colSpan={3}>{product.statusNote}</td>
-                </tr>
-              )}
-              {product.comment && (
-                <tr>
-                  <td className="muted">コメント</td>
-                  <td colSpan={3} style={{ whiteSpace: "pre-wrap" }}>{product.comment}</td>
-                </tr>
-              )}
-              {product.memo && (
-                <tr>
-                  <td className="muted">メモ</td>
-                  <td colSpan={3} style={{ whiteSpace: "pre-wrap" }}>{product.memo}</td>
-                </tr>
-              )}
-              {product.note && (
-                <tr>
-                  <td className="muted">手書き欄・備考</td>
-                  <td colSpan={3} style={{ whiteSpace: "pre-wrap" }}>{product.note}</td>
-                </tr>
-              )}
-              {(product.inputBy || product.workDate || product.newRegDate || product.publishedDate || product.eolDate) && (
-                <tr>
-                  <td className="muted">台帳の作業管理</td>
-                  <td colSpan={3}>
-                    {[
-                      ["入力者", product.inputBy],
-                      ["作業日", product.workDate?.slice(0, 10)],
-                      ["新規登録日", product.newRegDate?.slice(0, 10)],
-                      ["公開日", product.publishedDate?.slice(0, 10)],
-                      ["生産終了", product.eolDate?.slice(0, 10)],
-                    ]
-                      .filter(([, v]) => v)
-                      .map(([k, v]) => `${k} ${v}`)
-                      .join(" / ")}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        )}
+                </select>
+              ) : (
+                <select value={head.status} onChange={(e) => setHead({ ...head, status: e.target.value })}>
+                  {Object.entries(STATUS_LABEL).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              )
+            ) : (
+              <input
+                readOnly
+                value={
+                  isCf
+                    ? `${cfArrivalLabel(product.statusNote)}（${STATUS_LABEL[product.status] ?? product.status}）`
+                    : (STATUS_LABEL[product.status] ?? product.status)
+                }
+              />
+            )}
+          </div>
+          <div>
+            <label>メーカー</label>
+            <input readOnly value={product.maker ? `${product.maker.nameJp}（${product.maker.makerCode}）` : "-"} />
+          </div>
+        </div>
       </div>
+
+      {sectionsForBook.map((section) => (
+        <div className="panel" key={section.title}>
+          <h3 style={{ marginTop: 0 }}>{section.title}</h3>
+          <FieldGrid
+            fields={section.fields.filter((f) => !(isCf && f.key === "statusNote"))}
+            state={fState}
+            onChange={(k, v) => setForm((s) => ({ ...s, [k]: v }))}
+            readOnly={editing ? lockedProduct : allKeys(section.fields)}
+            readOnlyNote={editing ? PARENT_NOTE : undefined}
+            idPrefix="p"
+          />
+          {section.title === "価格" && editing && (
+            <datalist id="supplier-master">
+              {suppliers.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+          )}
+        </div>
+      ))}
+
+      {(product.lightingAttrs || isPl) && (
+        <div className="panel">
+          <h3 style={{ marginTop: 0 }}>照明属性</h3>
+          <FieldGrid
+            fields={LIGHTING_FIELDS}
+            state={lState}
+            onChange={(k, v) => setLighting((s) => ({ ...s, [k]: v }))}
+            readOnly={editing ? lockedLighting : allKeys(LIGHTING_FIELDS)}
+            readOnlyNote={editing ? PARENT_NOTE : undefined}
+            idPrefix="l"
+          />
+        </div>
+      )}
+
+      {(product.fanAttrs || isCf) && (
+        <div className="panel">
+          <h3 style={{ marginTop: 0 }}>ファン属性</h3>
+          <FieldGrid
+            fields={FAN_FIELDS}
+            state={fanState}
+            onChange={(k, v) => setFan((s) => ({ ...s, [k]: v }))}
+            readOnly={editing ? undefined : allKeys(FAN_FIELDS)}
+            idPrefix="fan"
+          />
+        </div>
+      )}
 
       <div className="toolbar" style={{ marginTop: 24, marginBottom: 8 }}>
         <h3 style={{ margin: 0 }}>
-          バリエーション（子SKU {product.variations.length} 件 / 親: {product.productCode}）
+          {isPl ? `台帳の行（${product.variations.length} 行）` : `バリエーション（子SKU ${product.variations.length} 件）`}
         </h3>
-        <button onClick={openAddVariation}>＋ バリエーション追加</button>
+        <button onClick={() => setRowModal({ variation: null })}>＋ {isPl ? "行を追加" : "バリエーション追加"}</button>
       </div>
       <table>
         <thead>
           <tr>
             <th>枝番</th>
             <th>SKU</th>
-            <th>軸</th>
-            <th>選択肢</th>
-            <th>型番</th>
-            <th>JAN</th>
-            <th>価格</th>
+            {isPl ? (
+              <>
+                <th>登録</th>
+                <th>製品識別</th>
+                <th>掲載用型番</th>
+                <th>メーカー型番</th>
+                <th>電球色</th>
+                <th>定価(税抜)</th>
+              </>
+            ) : (
+              <>
+                <th>軸</th>
+                <th>選択肢</th>
+                <th>型番</th>
+                <th>JAN</th>
+                <th>価格</th>
+              </>
+            )}
             <th>在庫</th>
             <th style={{ width: 130 }}>操作</th>
           </tr>
@@ -587,13 +450,26 @@ export function ProductDetail() {
               <td className="num">{v.variationNo}</td>
               <td>
                 {v.skuCode}
-                {v.isRepresentative && <span className="badge" style={{ marginLeft: 6 }}>代表</span>}
+                {v.isRepresentative && <span className="badge" style={{ marginLeft: 6 }}>{isPl ? "親の行" : "代表"}</span>}
               </td>
-              <td>{v.axisName ?? "-"}</td>
-              <td>{v.optionValue ?? "-"}</td>
-              <td>{v.modelNumber ?? "-"}</td>
-              <td>{v.janCode ?? "-"}</td>
-              <td className="num">{yen(v.price)}</td>
+              {isPl ? (
+                <>
+                  <td>{v.listed ? "○" : ""}</td>
+                  <td>{v.rowKind ?? "-"}</td>
+                  <td>{v.rowDisplayModel ?? "-"}</td>
+                  <td>{v.modelNumber ?? "-"}</td>
+                  <td>{v.bulbColor ?? "-"}</td>
+                  <td className="num">{v.listPriceExTax == null ? "-" : yen(v.listPriceExTax)}</td>
+                </>
+              ) : (
+                <>
+                  <td>{v.axisName ?? "-"}</td>
+                  <td>{v.optionValue ?? "-"}</td>
+                  <td>{v.modelNumber ?? "-"}</td>
+                  <td>{v.janCode ?? "-"}</td>
+                  <td className="num">{yen(v.price)}</td>
+                </>
+              )}
               <td style={{ width: 110 }}>
                 <input
                   type="number"
@@ -607,7 +483,7 @@ export function ProductDetail() {
                 />
               </td>
               <td style={{ display: "flex", gap: 6 }}>
-                <button onClick={() => openEditVariation(v)}>編集</button>
+                <button onClick={() => setRowModal({ variation: v })}>編集</button>
                 <button
                   className="danger"
                   disabled={product.variations.length <= 1}
@@ -622,185 +498,269 @@ export function ProductDetail() {
         </tbody>
       </table>
 
-      {variationModal && (
-        <Modal
-          title={
-            variationModal.id
-              ? `バリエーション編集（${product.productCode}v${variationModal.variationNo}）`
-              : `バリエーション追加（枝番 ${variationModal.variationNo}）`
-          }
-          onClose={() => setVariationModal(null)}
-        >
-          <form onSubmit={saveVariation}>
-            <div className="form-grid">
-              <div>
-                <label>軸名（例: 電球 / 光色）</label>
-                <input
-                  value={variationModal.axisName}
-                  onChange={(e) => setVariationModal({ ...variationModal, axisName: e.target.value })}
-                />
-              </div>
-              <div>
-                <label>選択肢（例: 電球色）</label>
-                <input
-                  value={variationModal.optionValue}
-                  onChange={(e) => setVariationModal({ ...variationModal, optionValue: e.target.value })}
-                />
-              </div>
-              <div>
-                <label>型番</label>
-                <input
-                  value={variationModal.modelNumber}
-                  onChange={(e) => setVariationModal({ ...variationModal, modelNumber: e.target.value })}
-                />
-              </div>
-              <div>
-                <label>JANコード</label>
-                <input
-                  value={variationModal.janCode}
-                  onChange={(e) => setVariationModal({ ...variationModal, janCode: e.target.value })}
-                />
-              </div>
-              <div>
-                <label>価格（税込）</label>
-                <input
-                  type="number"
-                  value={variationModal.price}
-                  onChange={(e) => setVariationModal({ ...variationModal, price: e.target.value })}
-                />
-              </div>
-              <div>
-                <label>在庫数</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={variationModal.stockQty}
-                  onChange={(e) => setVariationModal({ ...variationModal, stockQty: e.target.value })}
-                />
-              </div>
-            </div>
-            <label className="checkbox-filter" style={{ marginTop: 10 }}>
-              <input
-                type="checkbox"
-                checked={variationModal.isRepresentative}
-                onChange={(e) =>
-                  setVariationModal({ ...variationModal, isRepresentative: e.target.checked })
-                }
-              />
-              代表バリエーション
-            </label>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
-              <button type="button" onClick={() => setVariationModal(null)}>
-                キャンセル
-              </button>
-              <button type="submit" className="primary" disabled={saving}>
-                {saving ? "保存中…" : variationModal.id ? "保存" : "追加する"}
-              </button>
-            </div>
-          </form>
-        </Modal>
+      {rowModal && (
+        <RowEditor
+          productId={product.id}
+          productCode={product.productCode}
+          isPl={isPl}
+          variation={rowModal.variation}
+          nextNo={nextNo}
+          defaults={{ axisName: product.variations[0]?.axisName ?? null, rowKind: isPl ? "子バリエーション" : null }}
+          onClose={() => setRowModal(null)}
+          onSaved={() => {
+            setRowModal(null);
+            load();
+          }}
+        />
       )}
 
-      {product.setComponents && product.setComponents.length > 0 && (
-        <>
-          <h3>セット構成</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>役割</th>
-                <th>型番</th>
-                <th>引当先商品</th>
-                <th>数量</th>
+      <div className="toolbar" style={{ marginTop: 24, marginBottom: 8 }}>
+        <h3 style={{ margin: 0 }}>セット構成（{product.setComponents?.length ?? 0}）</h3>
+        {setRows ? (
+          <>
+            <button onClick={() => setSetRows([...setRows, { role: isPl ? "BULB" : "FAN", componentModel: "", qty: "1" }])}>＋ 行を追加</button>
+            <button onClick={() => setSetRows(null)}>キャンセル</button>
+            <button className="primary" onClick={saveSetComponents}>
+              保存
+            </button>
+          </>
+        ) : (
+          <button
+            onClick={() =>
+              setSetRows((product.setComponents ?? []).map((c) => ({ role: c.role, componentModel: c.componentModel, qty: String(c.qty) })))
+            }
+          >
+            編集
+          </button>
+        )}
+      </div>
+      {setRows ? (
+        <table>
+          <thead>
+            <tr>
+              <th>役割</th>
+              <th>型番</th>
+              <th>数量</th>
+              <th style={{ width: 80 }}></th>
+            </tr>
+          </thead>
+          <tbody>
+            {setRows.map((r, i) => (
+              <tr key={i}>
+                <td>
+                  <select value={r.role} onChange={(e) => setSetRows(setRows.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)))}>
+                    {ROLE_OPTIONS.map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <input value={r.componentModel} onChange={(e) => setSetRows(setRows.map((x, j) => (j === i ? { ...x, componentModel: e.target.value } : x)))} />
+                </td>
+                <td>
+                  <input type="number" min={1} style={{ width: 70 }} value={r.qty} onChange={(e) => setSetRows(setRows.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
+                </td>
+                <td>
+                  <button className="danger" onClick={() => setSetRows(setRows.filter((_, j) => j !== i))}>
+                    削除
+                  </button>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {product.setComponents.map((c) => (
-                <tr key={c.id}>
-                  <td>
-                    <span className="badge gray">{c.role}</span>
-                  </td>
-                  <td>{c.componentModel}</td>
-                  <td>
-                    {c.componentProduct ? (
-                      <Link to={`/products/${c.componentProduct.id}`}>
-                        {c.componentProduct.productCode} {c.componentProduct.name}
-                      </Link>
-                    ) : (
-                      <span className="muted">未引当</span>
-                    )}
-                  </td>
-                  <td className="num">{c.qty}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
+            ))}
+          </tbody>
+        </table>
+      ) : product.setComponents && product.setComponents.length > 0 ? (
+        <table>
+          <thead>
+            <tr>
+              <th>役割</th>
+              <th>型番</th>
+              <th>引当先商品</th>
+              <th>数量</th>
+            </tr>
+          </thead>
+          <tbody>
+            {product.setComponents.map((c) => (
+              <tr key={c.id}>
+                <td>
+                  <span className="badge gray">{ROLE_OPTIONS.find(([k]) => k === c.role)?.[1] ?? c.role}</span>
+                </td>
+                <td>{c.componentModel}</td>
+                <td>
+                  {c.componentProduct ? (
+                    <Link to={`/products/${c.componentProduct.id}`}>
+                      {c.componentProduct.productCode} {c.componentProduct.name}
+                    </Link>
+                  ) : (
+                    <span className="muted">未引当</span>
+                  )}
+                </td>
+                <td className="num">{c.qty}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="muted">なし</div>
       )}
 
-      {product.lightingAttrs && (
-        <>
-          <h3>照明属性</h3>
-          <AttrsTable attrs={product.lightingAttrs} labels={LIGHTING_LABELS} />
-        </>
-      )}
-
-      {product.fanAttrs && (
-        <>
-          <h3>ファン属性</h3>
-          <AttrsTable attrs={product.fanAttrs} labels={FAN_LABELS} />
-        </>
-      )}
+      <div className="toolbar" style={{ marginTop: 24, marginBottom: 8 }}>
+        <h3 style={{ margin: 0 }}>連携先別の価格</h3>
+        {prices ? (
+          <>
+            <button onClick={() => setPrices(null)}>キャンセル</button>
+            <button className="primary" onClick={savePrices}>
+              保存
+            </button>
+          </>
+        ) : (
+          <button onClick={() => setPrices(Object.fromEntries((product.channelPrices ?? []).map((c) => [c.channel.code, String(c.price)])))}>編集</button>
+        )}
+      </div>
+      <div className="form-grid">
+        {channels.map((c) => {
+          const current = product.channelPrices?.find((p) => p.channel.code === c.code)?.price;
+          return (
+            <div key={c.code}>
+              <label>{c.name}</label>
+              <input
+                type="number"
+                readOnly={!prices}
+                value={prices ? (prices[c.code] ?? "") : current == null ? "" : String(current)}
+                onChange={(e) => setPrices({ ...prices, [c.code]: e.target.value })}
+              />
+            </div>
+          );
+        })}
+      </div>
 
       <h3>画像（{product.images.length}）</h3>
       <div className="panel">
         <form onSubmit={uploadImage} className="toolbar" style={{ marginBottom: 0 }}>
           <select value={imageType} onChange={(e) => setImageType(e.target.value)}>
-            {IMAGE_TYPE_OPTIONS.map(([k, v]) => (
+            {imageTypeOptions.map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
               </option>
             ))}
           </select>
-          <input
-            type="file"
-            accept="image/*"
-            onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
-          />
+          <input type="number" min={1} placeholder="番号(省略で次)" style={{ width: 120 }} value={imageSortNo} onChange={(e) => setImageSortNo(e.target.value)} />
+          <input type="file" accept="image/*" onChange={(e) => setImageFile(e.target.files?.[0] ?? null)} />
           <button type="submit" className="primary" disabled={!imageFile || uploading}>
             {uploading ? "アップロード中…" : "アップロード"}
           </button>
+          <button
+            type="button"
+            onClick={() => setImageModal({ id: null, imageType: imageTypeOptions[0]?.[0] ?? "IMAGE", sortNo: "", fileName: "", linkUrl: "", title: "", altText: "" })}
+          >
+            ファイル名で登録
+          </button>
         </form>
+        {isPl && <div className="muted" style={{ marginTop: 6 }}>メイン・イメージ・サイズ・機能の画像は、台帳の行（親の行）の画像から作られます</div>}
       </div>
       {product.images.length === 0 ? (
         <div className="muted">画像なし</div>
       ) : (
         <div className="image-grid">
-          {product.images.map((img) => (
-            <div key={img.id} className="image-card">
-              {img.url ? (
-                <a href={img.url} target="_blank" rel="noreferrer">
-                  <img src={img.url} alt={img.fileName} loading="lazy" />
-                </a>
-              ) : (
-                <div className="image-placeholder" title="現行システムの画像（ファイル名のみ）">
-                  未アップロード
+          {product.images.map((img) => {
+            const fromParent = parentImageTypes.has(img.imageType);
+            return (
+              <div key={img.id} className="image-card">
+                {img.url ? (
+                  <a href={img.url} target="_blank" rel="noreferrer">
+                    <img src={img.url} alt={img.fileName} loading="lazy" />
+                  </a>
+                ) : (
+                  <div className="image-placeholder" title="現行システムの画像（ファイル名のみ）">
+                    未アップロード
+                  </div>
+                )}
+                <div className="image-meta">
+                  <span className="badge gray">
+                    {img.imageType}
+                    {img.sortNo}
+                  </span>
+                  {fromParent ? (
+                    <span className="muted">{PARENT_NOTE}</span>
+                  ) : (
+                    <>
+                      <button
+                        onClick={() =>
+                          setImageModal({
+                            id: img.id,
+                            imageType: img.imageType,
+                            sortNo: String(img.sortNo),
+                            fileName: img.fileName,
+                            linkUrl: img.linkUrl ?? "",
+                            title: img.title ?? "",
+                            altText: img.altText ?? "",
+                          })
+                        }
+                      >
+                        編集
+                      </button>
+                      <button className="danger" onClick={() => removeImage(img.id, img.fileName)}>
+                        削除
+                      </button>
+                    </>
+                  )}
                 </div>
-              )}
-              <div className="image-meta">
-                <span className="badge gray">
-                  {img.imageType}
-                  {img.sortNo}
-                </span>
-                <button className="danger" onClick={() => removeImage(img.id, img.fileName)}>
-                  削除
-                </button>
+                <div className="image-name" title={img.fileName}>
+                  {img.fileName}
+                </div>
               </div>
-              <div className="image-name" title={img.fileName}>
-                {img.fileName}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
+      )}
+
+      {imageModal && (
+        <Modal title={imageModal.id ? "画像の編集" : "画像をファイル名で登録"} onClose={() => setImageModal(null)}>
+          <form onSubmit={saveImage}>
+            <div className="form-grid">
+              <div>
+                <label>種別</label>
+                <select value={imageModal.imageType} onChange={(e) => setImageModal({ ...imageModal, imageType: e.target.value })}>
+                  {imageTypeOptions.map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label>番号（M01 の 1 など。省略で次の番号）</label>
+                <input type="number" min={1} value={imageModal.sortNo} onChange={(e) => setImageModal({ ...imageModal, sortNo: e.target.value })} />
+              </div>
+              <div style={{ gridColumn: "span 2" }}>
+                <label>ファイル名</label>
+                <input required value={imageModal.fileName} onChange={(e) => setImageModal({ ...imageModal, fileName: e.target.value })} />
+              </div>
+              {imageModal.imageType === "BANNER" && (
+                <>
+                  <div style={{ gridColumn: "span 2" }}>
+                    <label>バナーのリンク</label>
+                    <input value={imageModal.linkUrl} onChange={(e) => setImageModal({ ...imageModal, linkUrl: e.target.value })} />
+                  </div>
+                  <div style={{ gridColumn: "span 2" }}>
+                    <label>バナーのタイトル</label>
+                    <input value={imageModal.title} onChange={(e) => setImageModal({ ...imageModal, title: e.target.value })} />
+                  </div>
+                </>
+              )}
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+              <button type="button" onClick={() => setImageModal(null)}>
+                キャンセル
+              </button>
+              <button type="submit" className="primary">
+                {imageModal.id ? "保存" : "登録する"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {product.channelLinks && product.channelLinks.length > 0 && (
@@ -830,4 +790,9 @@ export function ProductDetail() {
       )}
     </div>
   );
+}
+
+// PL ブックの商品コードは「XX-9999…」(ハイフンあり)、CF ブックは「XXX999」
+function isPlCode(code: string): boolean {
+  return /^[A-Z]+-\d/.test(code);
 }
