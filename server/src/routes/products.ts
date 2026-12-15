@@ -437,7 +437,7 @@ productsRouter.get("/:id", async (req, res, next) => {
 });
 
 // 照明系拡張属性（登録・更新用）
-const lightingAttrsBody = z.object({
+export const lightingAttrsBody = z.object({
   bulbType: z.string().nullish(),
   bulbKind: z.string().nullish(),
   initialBulbType: z.string().nullish(),
@@ -469,7 +469,7 @@ const lightingAttrsBody = z.object({
 });
 
 // ファン系拡張属性（登録・更新用）
-const fanAttrsBody = z.object({
+export const fanAttrsBody = z.object({
   motorType: z.string().nullish(),
   bladeCount: z.number().int().nullish(),
   windSpeed: z.number().nullish(),
@@ -523,7 +523,7 @@ const numberingBody = z.discriminatedUnion("scheme", [
 ]);
 type NumberingInput = z.infer<typeof numberingBody>;
 
-const productBody = z.object({
+export const productBody = z.object({
   // 型番。numbering を送るときは省略する(サーバーで採番する)
   productCode: z.string().min(1).optional(),
   numbering: numberingBody.optional(),
@@ -835,7 +835,7 @@ productsRouter.delete("/:id", async (req, res, next) => {
 
 // ---- バリエーション（SKU） ----
 
-const variationBody = z.object({
+export const variationBody = z.object({
   variationNo: z.number().int().min(1),
   axisName: z.string().nullish(),
   optionValue: z.string().nullish(),

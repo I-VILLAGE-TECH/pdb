@@ -55,3 +55,17 @@ server/ からは `npm run test:golden -- <コマンド>` でも実行できる�
 - 置き場所は `product-db/tmp/golden/`(商品データを含むため git の管理外)。1回あたり約2分
 
 単体テスト(DB を使わない。台帳の列とカラムの対応・カラムから台帳の値の形を作る処理)は server/ で `npm test`。
+
+## 画面から登録した商品と、取り込んだ商品の比較(roundtrip.sh)
+
+画面から登録した商品でも、台帳を取り込んだ商品と同じ出力になるかを確かめる。
+
+```sh
+cd product-db
+tools/csv-compare/roundtrip.sh   # 約4分。先に golden.sh init が必要
+```
+
+- 正解用の DB を比較用の DB(`productdb_roundtrip`)に写し、取込済みの商品から見本(PL・CF の種類ごとに2件)を選ぶ
+- 見本を画面と同じ API(商品の登録・バリエーションの追加と更新・画像のアップロード)で登録し直し、前後の全出力と DB の値を比べる
+  (処理は server/test/roundtrip/recreate.ts。元の商品は型番を変えて論理削除し、登録し直した商品を元の id に付け替える)
+- 結果は `product-db/tmp/roundtrip/`(samples.tsv・db_diff_summary.tsv・db_diff.tsv・output_diff.txt)。違いが無くなれば終了コード 0
