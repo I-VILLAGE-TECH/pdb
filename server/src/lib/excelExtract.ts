@@ -31,7 +31,17 @@ export type ExtractResult = {
   bookType: "PL" | "CF";
   products: ProductJson[];
   makers: MakerJson[];
+  // CF: Amazon の ASIN 一覧シート(ブックにあったシートだけ。取込で amazon_asins をシートごとに入れ替える)
+  amazonAsins?: AmazonAsinSheet[];
 };
+export type AmazonAsinRow = {
+  sku: string;
+  productIdValue: string | null;
+  productIdType: string | null;
+  fulfillmentChannel: string | null;
+  duplicated: boolean;
+};
+export type AmazonAsinSheet = { account: "IV" | "SD"; rows: AmazonAsinRow[] };
 
 // ---------- ユーティリティ（extract.py と同等） ----------
 
@@ -144,6 +154,13 @@ function sheetRows(wb: XLSX.WorkBook, name: string): Row[] {
   const ws = wb.Sheets[name];
   if (!ws) throw new Error(`シート「${name}」が見つかりません`);
   return XLSX.utils.sheet_to_json<Row>(ws, { header: 1, raw: true, defval: null });
+}
+
+// 日付のセル(取込は Date、台帳セルの写し ledger_rows.cells は {"$date": ISO})。日付でなければ null
+function cellDate(v: unknown): Date | null {
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v;
+  if (v && typeof v === "object" && typeof (v as { $date?: unknown }).$date === "string") return new Date((v as { $date: string }).$date);
+  return null;
 }
 
 // セルの生値(数値/文字列の型を保持。日付はISO文字列)。Amazon など VBA の Cell.Value をそのまま文字列化する出力用
@@ -555,6 +572,8 @@ export function cfRowColumns(row: Row) {
       heightMm: numFloat(row[33]),
       weightKg: numFloat(row[36]),
       moneyBackDays: flag(row[81]) ? 90 : s(row[81]) === "なし" ? 0 : null, // 「なし」は返金保証なし(バナー表示)
+      reserveStartAt: cellDate(row[7]), // 予約・セール開始 / 在庫切れの入荷日(日付でないメモ書きは持たない)
+      reserveEndAt: cellDate(row[8]), // 予約・セール終了
       // 商品名・サブ紹介文1は前後の空白も台帳のまま持つ(出力は商品名の末尾の空白を型番との区切りに使っている)
       summary: s(row[18]) ? rawS(row[19]) : null,
       detail: rawS(row[86]),
@@ -577,33 +596,20 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
 
   // Amazon ASIN一覧(Amazon作成用.bas の DataUproadCheck / DataUproadCheckSD が A列=出品者SKU の完全一致で参照。
   // 同じSKUが複数あれば最後の行。重複は CheckAsinOverlapIV/SD で停止)。I:商品IDタイプ N:商品ID P:フルフィルメント・チャンネル
-  type AsinEntry = { id: string | number | boolean | null; type: string | number | boolean | null; ch: string | number | boolean | null; dup?: true };
-  const readAsinSheet = (name: string): Map<string, AsinEntry> => {
-    const m = new Map<string, AsinEntry>();
-    if (!wb.SheetNames.includes(name)) return m;
+  const amazonAsins: AmazonAsinSheet[] = [];
+  for (const [account, name] of [["IV", "Amazon(IV-ASIN)"], ["SD", "Amazon(SD-ASIN)"]] as const) {
+    if (!wb.SheetNames.includes(name)) continue;
+    const m = new Map<string, AmazonAsinRow>();
     const arows = sheetRows(wb, name);
     for (let ri = 1; ri < arows.length; ri++) {
       const r = arows[ri] ?? [];
       if (r[0] == null || r[0] === "") continue;
-      const key = String(cellRaw(r[0]));
-      const prev = m.get(key);
-      m.set(key, { id: cellRaw(r[13]), type: cellRaw(r[8]), ch: cellRaw(r[15]), ...(prev ? { dup: true as const } : {}) });
+      const sku = String(cellRaw(r[0]));
+      const text = (v: Cell) => (v == null || v === "" ? null : String(cellRaw(v)));
+      m.set(sku, { sku, productIdValue: text(r[13]), productIdType: text(r[8]), fulfillmentChannel: text(r[15]), duplicated: m.has(sku) });
     }
-    return m;
-  };
-  const amazonAsinIv = readAsinSheet("Amazon(IV-ASIN)");
-  const amazonAsinSd = readAsinSheet("Amazon(SD-ASIN)");
-  const amazonAsinOf = (code: string) => {
-    const pick = (m: Map<string, AsinEntry>, prefix: string) => {
-      const o: Record<string, AsinEntry> = {};
-      for (const sfx of ["", "v0", "v1", "v2", "v3"]) {
-        const e = m.get(`${prefix}${code}${sfx}`);
-        if (e) o[`${prefix}${code}${sfx}`] = e;
-      }
-      return o;
-    };
-    return { iv: pick(amazonAsinIv, ""), sd: pick(amazonAsinSd, "SD-") };
-  };
+    amazonAsins.push({ account, rows: [...m.values()] });
+  }
 
   for (let ri = 1; ri < rows.length; ri++) {
     const row: Row = [...(rows[ri] ?? [])];
@@ -734,24 +740,6 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
         singleFlag: s(row[146]),
         // 製品画像HTML・SPEC HTML(original_JPG.bas / spec.bas)用の生セル。キーは実シートの列番号(最新ブックの Common.bas)
         specCells: specCells(row, CF_SPEC_COLS),
-        // Amazon出品ファイル(Amazon作成用.bas)用の生セル。型(数値/文字列)を保持(VBAの空セル=0扱い・文字列比較の再現用)
-        amazonCells: {
-          registerFlag: cellRaw(row[0]), // 商品登録フラグ
-          reserveStart: cellRaw(row[7]), // 予約・セール開始(入荷予定日)
-          reserveEnd: cellRaw(row[8]), // 予約・セール終了
-          width: cellRaw(row[32]), // 幅
-          height: cellRaw(row[33]), // 高さ
-          height2: cellRaw(row[34]), // 高さ2
-          weight: cellRaw(row[36]), // 重量
-          priceControl: cellRaw(row[38]), // 価格統制
-          cost: cellRaw(row[44]), // 仕入値
-          amazonPrice: cellRaw(row[47]), // 販売価格2(Amazon価格)
-          normalLeadTime: cellRaw(row[98]), // 通常納期
-          variationLead: [cellRaw(row[99]), cellRaw(row[100]), cellRaw(row[101])], // バリエーション1追加納期1〜3
-          install: [cellRaw(row[105]), cellRaw(row[106]), cellRaw(row[107]), cellRaw(row[108]), cellRaw(row[109])], // 取付1〜5
-          amazonMainImage: cellRaw(row[141]), // Amazonメイン画像用(挿入列より右のため INPUT_COL=141 の1列右)
-        },
-        amazonAsin: amazonAsinOf(code), // Amazon(IV-ASIN)/(SD-ASIN)シートの一致行(SKU・v0〜v3。SDは「SD-」付き)
       },
       channelPrices: amazonPrice ? [{ channelCode: "amazon", price: amazonPrice }] : [],
       fanAttrs: {
@@ -799,7 +787,7 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
     });
   }
 
-  return { bookType: "CF", products, makers: [...makers.values()] };
+  return { bookType: "CF", products, makers: [...makers.values()], amazonAsins };
 }
 
 // ---------- エントリポイント（シート名でブック種別を自動判定） ----------

@@ -255,7 +255,7 @@ async function throwIfCanceled(job: ImportJob): Promise<void> {
 const TX_TIMEOUT_MS = 30 * 60 * 1000;
 
 async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
-  const { bookType, products, makers } = extractWorkbook(buffer);
+  const { bookType, products, makers, amazonAsins = [] } = extractWorkbook(buffer);
   job.bookType = bookType;
   job.total = products.length;
   await throwIfCanceled(job); // 解析中に中止された
@@ -263,7 +263,11 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
   await persistJob(job);
 
   const newMakers = await prisma.$transaction(
-    (tx) => writeProducts(tx, job, bookType, products, makers),
+    async (tx) => {
+      const created = await writeProducts(tx, job, bookType, products, makers);
+      await writeAmazonAsins(tx, amazonAsins);
+      return created;
+    },
     { timeout: TX_TIMEOUT_MS, maxWait: 60 * 1000 }
   );
 
@@ -277,6 +281,16 @@ async function runImport(job: ImportJob, buffer: Buffer): Promise<void> {
 
 type Tx = Prisma.TransactionClient;
 type Extracted = ReturnType<typeof extractWorkbook>;
+
+// Amazon の ASIN 一覧: ブックにあったシートの分だけ、シートの内容に入れ替える
+async function writeAmazonAsins(tx: Tx, sheets: NonNullable<Extracted["amazonAsins"]>): Promise<void> {
+  for (const sheet of sheets) {
+    await tx.amazonAsin.deleteMany({ where: { account: sheet.account } });
+    for (let i = 0; i < sheet.rows.length; i += 5000) {
+      await tx.amazonAsin.createMany({ data: sheet.rows.slice(i, i + 5000).map((r) => ({ account: sheet.account, ...r })) });
+    }
+  }
+}
 
 // 取込の書き込み本体(トランザクションの中で実行する)。新しく作ったメーカーを返す
 async function writeProducts(

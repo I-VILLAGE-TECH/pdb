@@ -5,18 +5,21 @@
 //       Common.bas(LEAVE_SETTING / LEAVE_TEXT / LEAVE_TEXT_SD / AIR_VOL_* / 各しきい値)
 //
 // 再現方針(業務確認一覧に記載):
-// - ASIN一覧シート(Amazon(IV-ASIN)/(SD-ASIN))は取込時に extra.amazonAsin へ持たせ、SKU 完全一致(最後の行)で参照する。
-//   重複SKUがあれば現行どおり出力を中止する(エラー)。
+// - ASIN一覧シート(Amazon(IV-ASIN)/(SD-ASIN))は取込で amazon_asins に入れ、SKU 完全一致(最後の行)で参照する。
+//   出力する商品の SKU に重複があれば現行どおり出力を中止する(エラー)。
+// - シートのセル(登録フラグ・寸法・納期など)は商品の通常のカラムから作る(amazonCellsOf)。
 // - 現行の Stop は「続行(F5)」した場合の結果を再現する(画像の取付区分が○でない → メイン画像 "ERROR" 等。現行出力にも出ている)。
 // - 生産終了の削除更新確認(MsgBox)は「はい」扱い。
 // - セル書き込み時の Excel の型変換(数値文字列→数値、"false"→FALSE、先頭「'」は文字列)を出力時に再現する。
 // - 在庫切れ(即日切れ)のバリエーション子行は A列(feed_product_type)が空のため現行では次商品に上書き/空行削除で消える → 出さない。
-// - 入荷予定日の判定(Cells(予約開始) > Date)は VBA の Variant 比較を再現(空文字列セルも「今日より後」= 在庫5・入荷予定日空)。
+// - 入荷予定日の判定(Cells(予約開始) > Date)は VBA の Variant 比較を再現。入荷日が無いときは「今日より後」ではない(在庫0)
+//   (現行は入力して消した空文字列のセルだけ「今日より後」= 在庫5 になっていたが、空のセルと同じ扱いにそろえた)。
 import type { MallFileSpec, MallSetSpec, ProductFull } from "../mallCsv.js";
 import { cfHasLightModel, cfMaker, cfModelConcat } from "../fsCfGoods.js";
 import { cfImgFolder } from "../fsCfComments.js";
 import { AMAZON_HEADER, AMAZON_TEMPLATE_ROW1, AMAZON_TEMPLATE_ROW2 } from "./amazonTemplate.js";
-import { cfColumnValues } from "../cfColumnValues.js";
+import { cfColumnValues, cellOf } from "../cfColumnValues.js";
+import { prisma } from "../prisma.js";
 
 // ---------- 定数(Common.bas / Amazon作成用.bas) ----------
 const IMG_URL = "https://www.fazoo.biz/cf_item_img/";
@@ -109,8 +112,49 @@ type Asin = { id: Raw; type: Raw; ch: Raw; dup?: boolean };
 function ex(p: ProductFull): Record<string, unknown> {
   return cfColumnValues(p);
 }
+// 出力1回分の参照データ(Amazon の販売価格のチャネル・ASIN 一覧)。buildRows の最初に入れる
+type AmazonRun = { channelId: number; asins: Map<string, Asin>; cells: WeakMap<ProductFull, Record<string, unknown>> };
+let run: AmazonRun = { channelId: -1, asins: new Map(), cells: new WeakMap() };
+
+async function loadRun(channelId: number): Promise<AmazonRun> {
+  const rows = await prisma.amazonAsin.findMany();
+  const asins = new Map<string, Asin>(
+    rows.map((r) => [
+      `${r.account === "SD" ? "sd" : "iv"}:${r.sku}`,
+      { id: cellOf(r.productIdValue), type: cellOf(r.productIdType), ch: r.fulfillmentChannel, dup: r.duplicated },
+    ])
+  );
+  return { channelId, asins, cells: new WeakMap() };
+}
+
+// 現行マクロが読むシートのセル(キーは以前の取込で extra.amazonCells に持っていた写しと同じ)
+function amazonCellsOf(p: ProductFull): Record<string, unknown> {
+  const f = p.fanAttrs;
+  const notes = (f?.installNotes ?? {}) as Record<string, string | null>;
+  const variation = (no: number) => p.variations.find((v) => v.variationNo === no);
+  return {
+    registerFlag: p.variations.some((v) => v.listed) ? "○" : null,
+    // 入荷日が無ければ「今日より後」ではない(在庫0)。台帳では入力して消した空文字列のセルだけ VBA が「今日より後」(在庫5)と
+    // 判定していたが、空のセルと同じ扱いにそろえる
+    reserveStart: p.reserveStartAt ? p.reserveStartAt.toISOString() : null,
+    reserveEnd: p.reserveEndAt ? p.reserveEndAt.toISOString() : null,
+    width: p.widthMm,
+    height: p.heightMm,
+    height2: p.height2Mm,
+    weight: p.weightKg == null ? null : Number(p.weightKg),
+    priceControl: p.priceControlled ? "○" : null,
+    cost: p.costInTax,
+    amazonPrice: p.channelPrices.find((c) => c.channelId === run.channelId)?.price ?? null,
+    normalLeadTime: cellOf(p.shippingLeadTime),
+    variationLead: [1, 2, 3].map((no) => cellOf(variation(no)?.additionalLeadTime)),
+    install: [notes.rosette, notes.partialElectric, notes.rosette2, notes.boltFixing, notes.other].map((v) => v ?? null),
+    amazonMainImage: p.images.find((i) => i.imageType === "AD" && i.sortNo === 2)?.fileName ?? null,
+  };
+}
 function cells(p: ProductFull): Record<string, unknown> {
-  return (ex(p).amazonCells ?? {}) as Record<string, unknown>;
+  let c = run.cells.get(p);
+  if (!c) run.cells.set(p, (c = amazonCellsOf(p)));
+  return c;
 }
 function cell(p: ProductFull, key: string): Raw {
   return cells(p)[key] as Raw;
@@ -281,9 +325,8 @@ function variationOpt(p: ProductFull, i: number): string {
   const arr = ex(p).variationOptsRaw;
   return Array.isArray(arr) ? str(arr[i - 1] as Raw) : "";
 }
-function asin(p: ProductFull, kind: "iv" | "sd", key: string): Asin | null {
-  const a = (ex(p).amazonAsin ?? {}) as Record<string, Record<string, Asin>>;
-  return a[kind]?.[key] ?? null;
+function asin(_p: ProductFull, kind: "iv" | "sd", key: string): Asin | null {
+  return run.asins.get(`${kind}:${key}`) ?? null;
 }
 
 // Set型番連結(lRow, 3): 組み合わせ型番/ + 一体型 or ファン
@@ -870,9 +913,11 @@ function variationCount(p: ProductFull): number {
 function checkAsinOverlap(products: ProductFull[]): void {
   const dups: string[] = [];
   for (const p of products) {
-    const a = (ex(p).amazonAsin ?? {}) as Record<string, Record<string, Asin>>;
     for (const kind of ["iv", "sd"] as const) {
-      for (const [k, v] of Object.entries(a[kind] ?? {})) if (v.dup) dups.push(`${kind === "iv" ? "Amazon(IV-ASIN)" : "Amazon(SD-ASIN)"} ${k}`);
+      for (const sfx of ["", "v0", "v1", "v2", "v3"]) {
+        const k = `${kind === "sd" ? "SD-" : ""}${p.productCode}${sfx}`;
+        if (run.asins.get(`${kind}:${k}`)?.dup) dups.push(`${kind === "iv" ? "Amazon(IV-ASIN)" : "Amazon(SD-ASIN)"} ${k}`);
+      }
     }
   }
   if (dups.length > 0) {
@@ -880,7 +925,8 @@ function checkAsinOverlap(products: ProductFull[]): void {
   }
 }
 
-function buildRows(products: ProductFull[]): { iv: Row[]; sd: Row[] } {
+function buildRows(products: ProductFull[], data: AmazonRun): { iv: Row[]; sd: Row[] } {
+  run = data; // ここから最後まで同期処理(ほかの出力と混ざらない)
   checkAsinOverlap(products);
   const iv: Row[] = [];
   const sd: Row[] = [];
@@ -922,7 +968,7 @@ export const AMAZON_FILE_SPECS: MallFileSpec[] = [
     fileName: (stamp) => `amazon-IV更新用_${ymdHm(stamp)}`,
     header: AMAZON_HEADER,
     preamble: PREAMBLE,
-    generate: (products) => buildRows(products).iv,
+    generate: async (products, ctx) => buildRows(products, await loadRun(ctx.channel.id)).iv,
   },
   {
     channel: "amazon",
@@ -933,7 +979,7 @@ export const AMAZON_FILE_SPECS: MallFileSpec[] = [
     fileName: (stamp) => `amazon-SD更新用_${ymdHm(stamp)}`,
     header: AMAZON_HEADER,
     preamble: PREAMBLE,
-    generate: (products) => buildRows(products).sd,
+    generate: async (products, ctx) => buildRows(products, await loadRun(ctx.channel.id)).sd,
   },
 ];
 

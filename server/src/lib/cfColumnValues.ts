@@ -56,7 +56,7 @@ export type CfColumnSource = {
 
 const NUMERIC = /^-?\d+(\.\d+)?$/;
 // 文字列のカラムに入っている台帳のセル値を、数値のセルだったものは数値に戻す
-function cellOf(text: string | null | undefined): number | string | null {
+export function cellOf(text: string | null | undefined): number | string | null {
   if (text == null || text === "") return null;
   return NUMERIC.test(text) ? Number(text) : text;
 }

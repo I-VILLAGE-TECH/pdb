@@ -9,6 +9,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BASE_REF="${1:-main}"
 shift || true
+# 作業用ツリーの中で解決すると HEAD などがずれるので、ここでコミットに直す
+BASE_REF="$(git -C "$ROOT" rev-parse --verify "$BASE_REF^{commit}")"
 WORK="${COMPARE_WORK:-/tmp/product-db-compare}"
 WT="$WORK/worktree"
 
