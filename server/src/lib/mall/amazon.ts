@@ -16,6 +16,7 @@ import type { MallFileSpec, MallSetSpec, ProductFull } from "../mallCsv.js";
 import { cfHasLightModel, cfMaker, cfModelConcat } from "../fsCfGoods.js";
 import { cfImgFolder } from "../fsCfComments.js";
 import { AMAZON_HEADER, AMAZON_TEMPLATE_ROW1, AMAZON_TEMPLATE_ROW2 } from "./amazonTemplate.js";
+import { cfColumnValues } from "../cfColumnValues.js";
 
 // ---------- 定数(Common.bas / Amazon作成用.bas) ----------
 const IMG_URL = "https://www.fazoo.biz/cf_item_img/";
@@ -106,7 +107,7 @@ type Raw = string | number | boolean | null | undefined;
 type Asin = { id: Raw; type: Raw; ch: Raw; dup?: boolean };
 
 function ex(p: ProductFull): Record<string, unknown> {
-  return (p.extra ?? {}) as Record<string, unknown>;
+  return cfColumnValues(p);
 }
 function cells(p: ProductFull): Record<string, unknown> {
   return (ex(p).amazonCells ?? {}) as Record<string, unknown>;

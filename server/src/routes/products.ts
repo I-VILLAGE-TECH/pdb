@@ -494,8 +494,8 @@ const fanAttrsBody = z.object({
   batteryCount: z.number().int().nullish(),
   brightnessLm: z.number().int().nullish(),
   wattEquivalent: z.string().nullish(),
-  tatamiFrom: z.number().int().nullish(),
-  tatamiTo: z.number().int().nullish(),
+  tatamiFrom: z.number().nullish(),
+  tatamiTo: z.number().nullish(),
   angledCeiling: z.string().nullish(),
   fanGrade: z.string().nullish(),
 });
@@ -557,9 +557,9 @@ const productBody = z.object({
   supplier: z.string().nullish(),
   shippingEstimate: z.number().int().nullish(),
   // 寸法・共通
-  widthMm: z.number().int().nullish(),
+  widthMm: z.number().nullish(),
   depthMm: z.number().int().nullish(),
-  heightMm: z.number().int().nullish(),
+  heightMm: z.number().nullish(),
   height2Mm: z.number().int().nullish(),
   totalHeightMinMm: z.number().int().nullish(),
   totalHeightMaxMm: z.number().int().nullish(),

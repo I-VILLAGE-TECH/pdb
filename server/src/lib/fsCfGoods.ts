@@ -4,6 +4,7 @@
 // シートのセル値は取込済みの項目(products / product_fan_attrs / set_components / extra)から読む。
 import type { Prisma } from "@prisma/client";
 import { cfMakerNotation } from "./cfMakerNames.js";
+import { cfColumnValues } from "./cfColumnValues.js";
 
 type ProductFull = Prisma.ProductGetPayload<{
   include: {
@@ -28,7 +29,7 @@ export const cfWeightForJudge = (kg: number): number => Number(kg.toPrecision(15
 export const CF_LIFTER_CODES = new Set(["OXO001", "OXO002", "OXO003", "OXO004", "OXO007", "PXO001", "PXO002"]);
 
 function extra(p: ProductFull): Record<string, unknown> {
-  return (p.extra ?? {}) as Record<string, unknown>;
+  return cfColumnValues(p);
 }
 function exs(p: ProductFull, key: string): string {
   const v = extra(p)[key];

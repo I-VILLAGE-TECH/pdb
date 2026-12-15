@@ -5,6 +5,7 @@
 import type { ProductFull } from "../mallCsv.js";
 import { cfHasLightModel, cfMaker, cfModelConcat } from "../fsCfGoods.js";
 import { cfFunctionIcons, cfPageTitle } from "../fsCfComments.js";
+import { cfColumnValues } from "../cfColumnValues.js";
 
 const NL = "\r\n"; // vbNewLine
 
@@ -29,7 +30,7 @@ export const YAHOO_CF_ADD_HEADER = [
 
 // ---------------- セル読み出し ----------------
 function extra(p: ProductFull): Record<string, unknown> {
-  return (p.extra ?? {}) as Record<string, unknown>;
+  return cfColumnValues(p);
 }
 function exs(p: ProductFull, key: string): string {
   const v = extra(p)[key];

@@ -5,6 +5,7 @@
 // 画像の縦横px(CheckImageInfo)は image_files テーブルの値を setCfImageSizes() で受け取る(scripts/seed-image-files.ts で投入)。
 import type { Prisma } from "@prisma/client";
 import { cfMaker, cfModelConcat, cfWeightForJudge, CF_LIFTER_CODES } from "./fsCfGoods.js";
+import { cfColumnValues } from "./cfColumnValues.js";
 
 type ProductFull = Prisma.ProductGetPayload<{
   include: {
@@ -33,7 +34,7 @@ const LIGHT_WEIGHT_TYPE1 = 5;
 const LIGHT_WEIGHT_TYPE2 = 7;
 
 function cfExtra(p: ProductFull): Record<string, unknown> {
-  return (p.extra ?? {}) as Record<string, unknown>;
+  return cfColumnValues(p);
 }
 function exs(p: ProductFull, key: string): string {
   const v = cfExtra(p)[key];

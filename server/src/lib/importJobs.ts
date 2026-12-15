@@ -390,12 +390,18 @@ async function writeProducts(
         },
       });
       for (const v of variations) {
-        const vData = clean(v) as Prisma.ProductVariationUncheckedCreateInput;
-        await tx.productVariation.upsert({
+        const { images: vImages, ...vFields } = v as Record<string, unknown> & { images?: Prisma.ProductVariationImageCreateManyVariationInput[] };
+        const vData = clean(vFields) as Prisma.ProductVariationUncheckedCreateInput;
+        const saved = await tx.productVariation.upsert({
           where: { skuCode: v.skuCode as string },
           create: { ...vData, productId: product.id },
           update: { ...vData, productId: product.id },
         });
+        // 行ごとの画像(PL)は取込のたびに作り直す
+        await tx.productVariationImage.deleteMany({ where: { variationId: saved.id } });
+        if (vImages?.length) {
+          await tx.productVariationImage.createMany({ data: vImages.map((img) => ({ ...img, variationId: saved.id })) });
+        }
       }
 
       // 台帳の行の生セル(楽天 GAS の移植等が使う)は取込のたびに作り直す

@@ -11,6 +11,7 @@
 import type { Prisma } from "@prisma/client";
 import { cfModelConcat, cfMaker, cfWeightForJudge } from "./fsCfGoods.js";
 import { fsSubCsvHeader, type FsSubFileType } from "./fsSubCsv.js";
+import { cfColumnValues } from "./cfColumnValues.js";
 
 type ProductFull = Prisma.ProductGetPayload<{
   include: {
@@ -115,7 +116,7 @@ export function fsCfSubCsvHeader(fileType: Exclude<FsCfSubFileType, "comment16">
 // ---------- シート値の参照ヘルパー ----------
 
 function ex(p: ProductFull): Record<string, unknown> {
-  return (p.extra ?? {}) as Record<string, unknown>;
+  return cfColumnValues(p);
 }
 function exS(p: ProductFull, key: string): string {
   const v = ex(p)[key];

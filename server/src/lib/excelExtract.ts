@@ -1,6 +1,7 @@
 // 現行2ブック（ペンダントライト一覧.xlsm / シーリングファン一覧.xlsb）の解析
 // tools/import/extract.py と同じマッピングの TypeScript 移植（Web画面からのインポート用）
 import * as XLSX from "xlsx";
+import { plRowColumns, plRowImages } from "./plRowColumns.js";
 import { cfStatusFromArrival } from "./cfArrival.js";
 
 // ---------- 抽出結果の型（import側と共有） ----------
@@ -346,6 +347,8 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
         rowDisplayModel: rawS(r[23]), // 行の掲載用型番
         rowInstallType: s(r[14]), // 行の取付タイプ
         imageName: s(r[99]), // 行のメイン画像1(FS関連商品(独自コメント(8))は範囲内の行の画像を使う)
+        ...plRowColumns(r), // 行ごとの項目(楽天・Yahoo PL の出力用)
+        images: plRowImages(r), // 行ごとの画像 M01〜F06
       });
     }
 
@@ -535,6 +538,37 @@ function cfStatus(row: Row): string {
   return cfStatusFromArrival(s(row[2]));
 }
 
+// CF の出力が読む値のうち、台帳の値のまま(丸めず・文字も含めて)持つカラム。
+// 取込と、取込済みの商品へ台帳セルの写しから入れる scripts/backfill-cf-columns.ts で使う
+export function cfRowColumns(row: Row) {
+  return {
+    product: {
+      arrivalText: s(row[6]), // 入荷待ち文言(納期バナー用)
+      identNo: numInt(row[9]), // 識別番号(1:予約 2:セール 3:入荷予定)
+      priority: s(row[1]),
+      nameId: s(row[17]), // 商品名ID(FS商品名の【】内。空なら商品コード)
+      makerDisplayName: s(row[16]), // メーカー名セル(その他メーカーの表記用)
+      amazonDeleteFlag: s(row[4]), // ○=削除で更新 ×=出品しない
+      yahooListPriceUrl: s(row[144]),
+      isOpenPrice: (s(row[40]) ?? "").toUpperCase() === "O", // 定価「O」= オープン価格
+      widthMm: numFloat(row[32]),
+      heightMm: numFloat(row[33]),
+      weightKg: numFloat(row[36]),
+      moneyBackDays: flag(row[81]) ? 90 : s(row[81]) === "なし" ? 0 : null, // 「なし」は返金保証なし(バナー表示)
+      // 商品名・サブ紹介文1は前後の空白も台帳のまま持つ(出力は商品名の末尾の空白を型番との区切りに使っている)
+      summary: s(row[18]) ? rawS(row[19]) : null,
+      detail: rawS(row[86]),
+    },
+    fanAttrs: {
+      windVolumeLabel: typeof row[58] === "string" && numFloat(row[58]) == null ? s(row[58]) : null, // "large1"=大風量
+      remoteType: s(row[72]), // あり/1ch/2ch/3ch/プルSW/壁/-
+      tatamiFrom: numFloat(row[77]),
+      tatamiTo: numFloat(row[78]),
+    },
+    variationImage: s(row[102]), // バリエーション画像データ(電球色選択ブロック)
+  };
+}
+
 export function extractCf(wb: XLSX.WorkBook): ExtractResult {
   const rows = sheetRows(wb, CF_SHEET);
   checkHeaders(rows, CF_SHEET, 0, CF_HEADER_ANCHORS);
@@ -579,6 +613,7 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
     const name = s(row[18]) ?? s(row[19]);
     if (!code || !name || !/^[A-Z]{2,4}\d+/.test(code)) continue;
 
+    const cfRow = cfRowColumns(row);
     const makerCode = s(row[11]);
     if (makerCode && !makers.has(makerCode)) {
       makers.set(makerCode, { makerCode, nameJp: s(row[16]) ?? makerCode, nameEn: null, imgFolder: null });
@@ -624,6 +659,7 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
         skuCode: `${code}v1`,
         modelNumber: s(row[21]) ?? s(row[20]),
         isRepresentative: true,
+        imageName: cfRow.variationImage, // バリエーションの無い商品でも電球色選択ブロックに使う
         listed,
       });
     }
@@ -650,12 +686,12 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
       genreCode: s(row[13]),
       seqNo: numInt(row[14]),
       name,
-      summary: s(row[18]) ? s(row[19]) : null,
       modelNumber: s(row[21]),
       combinationModel: s(row[20]),
       janCode: s(row[37]),
       status: cfStatus(row),
       statusNote: s(row[2]),
+      ...cfRow.product,
       successorModel: s(row[3]),
       cost: numInt(row[43]),
       costInTax: numInt(row[44]),
@@ -669,17 +705,12 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
       pointRate: numFloat(row[50]),
       supplier: s(row[42]),
       shippingEstimate: numInt(row[51]),
-      widthMm: numInt(row[32]),
-      heightMm: numInt(row[33]),
       height2Mm: numInt(row[34]),
-      weightKg: numFloat(row[36]),
       warranty: s(row[80]),
-      moneyBackDays: flag(row[81]) ? 90 : null,
       countryOfOrigin: s(row[82]),
       goodDesignYear: numInt(row[83]),
       bodyColor: s(row[67]),
       comment: s(row[84]),
-      detail: s(row[86]),
       descriptions: descriptions.length > 0 ? descriptions : null,
       videoHtmls:
         s(row[116]) || s(row[117]) || s(row[118])
@@ -696,49 +727,11 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
       exampleUrl: s(row[143]),
       memo: s(row[5]), // 作業メモ欄(F列)
       note: s(row[103]), // 備考(CZ列)
+      // 出力が読む値は通常のカラムに持つ(lib/cfColumnValues.ts)。ここは出力の移行が済んでいない値だけ
       extra: {
-        priority: s(row[1]),
-        amazonDeleteFlag: s(row[4]),
         denaPrice: numInt(row[48]),
-        yahooListPriceUrl: s(row[144]),
         series: s(row[148]),
         singleFlag: s(row[146]),
-        cfVariationModels: [s(row[29]), s(row[30]), s(row[31])], // 型番_バリエーション1〜3の生セル(型番連結用)
-        identNo: numInt(row[9]), // 識別番号(1:予約 2:セール 3:入荷予定)
-        arrivalText: s(row[6]), // 入荷待ち文言(納期バナー用)
-        listPriceRaw: s(row[40]), // 定価セル生値("o"=オープン価格判定用)
-        moneyBack90: s(row[81]), // 90日返金保証("なし"でバナー表示)
-        makerCellName: s(row[16]), // メーカー名セル(EEメーカーの表記用)
-        windVolumeRaw: s(row[58]), // 風量セル生値("large1"=大風量判定用)
-        nameId: s(row[17]), // 商品名ID(FS商品名の【】内。空なら商品コード)
-        janRaw: rawS(row[37]), // JANコードセル生値(FSは先頭13文字を全角化。先頭スペースも保持)
-        productNameRaw: rawS(row[19]), // 商品名セル生値(FS商品名に使用)
-        // 幅・高さ・重量の生数値(小数誤差込み。FS商品名などの判定に使う。futureshop の重量の判定は cfWeightForJudge で誤差を除く)
-        widthRaw: numFloat(row[32]),
-        heightRaw: numFloat(row[33]),
-        weightRaw: numFloat(row[36]),
-        // 独自コメント(4)(12)〜(14)用の生セル(fsCfComments.ts)。数値型/文字列型の区別(VBAのVarType判定)も保持
-        // 実シートは111列目に「ダクトレール取り付け」が挿入され、以降が Common.bas の INPUT_COL より1列右にずれている
-        cfImageCells: Array.from({ length: 24 }, (_, i) => rawS(row[112 + i])), // 画像データM1〜E1(列順そのまま)
-        ductRailRaw: s(row[110]), // ダクトレール取り付け(取付6相当)
-        exampleUrlRaw: s(row[143]), // 事例写真リンクURL
-        subIntro1Raw: rawS(row[86]), // サブ紹介文1(末尾改行込み)
-        subIndividualCell: typeof row[85] === "string" && row[85] !== "" ? row[85] : null, // サブ紹介文_個別(空白のみのセルも保持。Yahoo・Amazon は「入力あり」扱い、futureshop は入力なし)
-        windSpeedCell: typeof row[57] === "number" || typeof row[57] === "string" ? row[57] : null, // 風速
-        windVolumeCell: typeof row[58] === "number" || typeof row[58] === "string" ? row[58] : null, // 風量
-        pipeLengthCell: typeof row[61] === "number" || typeof row[61] === "string" ? row[61] : null, // 延長パイプ
-        rhythmRaw: s(row[70]), // リズム("あり")
-        remoteRaw: s(row[72]), // リモコン有無(あり/1ch/2ch/3ch/プルSW)
-        wattRaw: numFloat(row[75]), // 明るさW相当
-        lumenRaw: numFloat(row[76]), // ルーメン
-        tatamiToRaw: numFloat(row[78]), // 照度n畳まで(4.5/5.9 等の小数あり)
-        angledRaw: typeof row[79] === "number" || typeof row[79] === "string" ? row[79] : null, // 斜め取り付け可否
-        variationAxisRaw: s(row[93]), // バリエーション1項目名
-        variationOptsRaw: [s(row[94]), s(row[95]), s(row[96])], // バリエーション1選択肢1〜3
-        variationImageRaw: s(row[102]), // バリエーション画像データ(電球色選択ブロック)
-        // FS商品画像ALT用: 画像データM1・M2の生セル。実シートは111列目に「ダクトレール取り付け」が挿入されており、
-        // M1/M2 は113/114列目(Common.bas の INPUT_COL画像データM1=112 より1列右)。ヘッダー名で確認済み
-        fsMainImageCells: [rawS(row[112]), rawS(row[113])],
         // 製品画像HTML・SPEC HTML(original_JPG.bas / spec.bas)用の生セル。キーは実シートの列番号(最新ブックの Common.bas)
         specCells: specCells(row, CF_SPEC_COLS),
         // Amazon出品ファイル(Amazon作成用.bas)用の生セル。型(数値/文字列)を保持(VBAの空セル=0扱い・文字列比較の再現用)
@@ -786,8 +779,7 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
         batteryCount: numInt(row[74]),
         brightnessLm: numInt(row[76]),
         wattEquivalent: s(row[75]),
-        tatamiFrom: numInt(row[77]),
-        tatamiTo: numInt(row[78]),
+        ...cfRow.fanAttrs,
         angledCeiling: s(row[79]),
         fanGrade: s(row[104]),
         installVideoType: s(row[104]),
