@@ -351,7 +351,7 @@ const PL_ITEM_SUFFIX: Record<string, string> = {
   CF: "製シーリングファン",
 };
 function plSuffix(p: ProductFull): string {
-  const itemType = (p.extra as Record<string, unknown> | null)?.itemType;
+  const itemType = plColumnValues(p).itemType;
   if (typeof itemType === "string" && PL_ITEM_SUFFIX[itemType]) return PL_ITEM_SUFFIX[itemType];
   switch (p.category) {
     case "CEILING_LIGHT":
@@ -420,7 +420,7 @@ function vbRound(x: number): number {
   return Math.round(x);
 }
 function plExtra(p: ProductFull): Record<string, unknown> {
-  return (p.extra ?? {}) as Record<string, unknown>;
+  return plColumnValues(p);
 }
 // シートA1セルが「Optionモード」(その他別管理一覧FS)
 function plOptionMode(p: ProductFull): boolean {
@@ -637,13 +637,13 @@ export async function generateRows(f: Filter, onProgress?: ExportProgress) {
         category: true,
         displayModelNumber: true,
         sheetRow: true,
-        extra: true,
+        otherSheet: true,
+        optionMode: true,
+        templateRelKey: true,
+        maker: { select: { nameJp: true, imgFolder: true } },
         lightingAttrs: { select: { installationType: true } },
         images: { where: { imageType: "MAIN" }, orderBy: { sortNo: "asc" }, take: 1 },
-        variations: {
-          select: { variationNo: true, listed: true, eosFlag: true, relKey: true, isRepresentative: true, imageName: true },
-          orderBy: { variationNo: "asc" },
-        },
+        variations: { orderBy: { variationNo: "asc" } },
       },
     });
     const pls = allPl.filter((g) => /^[A-Z]+-\d/.test(g.productCode));
@@ -660,7 +660,7 @@ export async function generateRows(f: Filter, onProgress?: ExportProgress) {
         displayModelNumber: g.displayModelNumber,
         installationType: g.lightingAttrs?.installationType ?? null,
         mainImage: g.images[0]?.fileName ?? null,
-        extra: g.extra,
+        columns: plColumnValues(g),
       });
       const vars = g.variations.length > 0 ? g.variations : [{ variationNo: 1, listed: true, eosFlag: false, relKey: null, isRepresentative: true, imageName: null }];
       for (const v of vars) {
@@ -672,7 +672,7 @@ export async function generateRows(f: Filter, onProgress?: ExportProgress) {
         repIndex.set(g.productCode, sheet.length - vars.length);
       }
       // データ行直後のIDだけ入ったテンプレート行(取込時にID値を記録)を範囲判定用に再現
-      const tmplKey = (g.extra as Record<string, unknown> | null)?.plTemplateRelKey;
+      const tmplKey = g.templateRelKey;
       if (typeof tmplKey === "string" && tmplKey) {
         sheet.push({ code: "", relKey: tmplKey, listed: false, eos: false, img: null });
       }
@@ -739,6 +739,7 @@ export async function generateRows(f: Filter, onProgress?: ExportProgress) {
 }
 
 import type { Request, Response, NextFunction } from "express";
+import { plColumnValues } from "../lib/plColumnValues.js";
 
 // GET はクエリ、POST はボディ（productCodes 等の大きな条件はPOSTで受ける）
 function parseFilter(req: Request): Filter {

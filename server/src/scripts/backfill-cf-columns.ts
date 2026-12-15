@@ -17,6 +17,7 @@ const MIGRATED_EXTRA_KEYS = [
   "weightRaw", "cfImageCells", "ductRailRaw", "exampleUrlRaw", "subIntro1Raw", "subIndividualCell", "windSpeedCell",
   "windVolumeCell", "pipeLengthCell", "rhythmRaw", "remoteRaw", "wattRaw", "lumenRaw", "tatamiToRaw", "angledRaw",
   "variationAxisRaw", "variationOptsRaw", "variationImageRaw", "fsMainImageCells", "amazonCells", "amazonAsin",
+  "specCells",
 ];
 
 type AsinCopy = { id: unknown; type: unknown; ch: unknown; dup?: boolean };

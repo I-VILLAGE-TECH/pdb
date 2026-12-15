@@ -28,10 +28,10 @@ export async function loadLedgerRows(
   const ids = (
     await prisma.product.findMany({
       where: { AND: [where, bookWhere], deletedAt: null },
-      select: { id: true, extra: true },
+      select: { id: true, otherSheet: true },
       orderBy: [{ sheetRow: "asc" }, { id: "asc" }],
     })
-  ).filter((p) => book === "CF" || (p.extra as { sheet?: string } | null)?.sheet !== "other");
+  ).filter((p) => book === "CF" || !p.otherSheet);
   for (let i = 0; i < ids.length; i += batchSize) {
     const chunk = ids.slice(i, i + batchSize);
     const order = new Map(chunk.map((p, n) => [p.id, n]));

@@ -5,6 +5,7 @@
   1. 計算誤差の桁: 台帳の計算式の結果(10.200000000000001 等)が、カラムでは 10.2 になる
   2. 前後の空白: 台帳のセルの前後の空白(「日本電興 」等)が、カラムでは落ちる
 セル(または行)の中の文字を、この2つで正規化してから比べる。正規化しても違えば認めていない違いとして例を出す。
+HTML はセルの値が行をまたぐ(セル末尾の改行で行がずれる)ため、ファイル全体でタグの前後の空白・改行を除いて比べる。
 
 実行: allowed_diff.py <基準のファイル> <作業中のファイル>
 終了コード: 0 = 一致または認めた違いだけ / 1 = 認めていない違いあり
@@ -35,8 +36,24 @@ def rows_of(path: str):
     return [[line] for line in data.splitlines()]
 
 
+# HTML: タグの前後の空白・改行(セルの値の前後の空白にあたる)を除く
+TAG_SPACE = re.compile(r"\s*(<[^>]*>)\s*")
+
+
+def html_equal(base_path: str, head_path: str) -> bool:
+    def norm(path: str) -> str:
+        text = open(path, "rb").read().decode("utf-8", errors="replace")
+        text = FLOAT_ARTIFACT.sub(lambda m: js_number(round(float(m.group(0)), 10)), text)
+        return TAG_SPACE.sub(r"\1", text).strip()
+
+    return norm(base_path) == norm(head_path)
+
+
 def main() -> int:
     base_path, head_path = sys.argv[1], sys.argv[2]
+    if base_path.endswith(".html") and html_equal(base_path, head_path):
+        print("  認めた違いだけ(HTML: 計算誤差の桁・タグの前後の空白)")
+        return 0
     base, head = rows_of(base_path), rows_of(head_path)
     if len(base) != len(head):
         print(f"  行数が違う: 基準 {len(base)} / 作業中 {len(head)}")

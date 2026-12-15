@@ -47,6 +47,19 @@ export function plRowColumns(r: ArrayLike<unknown>) {
     functionDetail3: text(r[96]), // CS 機能詳細3
     functionDetail4: text(r[97]), // CT 機能詳細4
     functionDetail5: text(r[98]), // CU 機能詳細5
+    // SPEC HTML が行ごとに読む項目
+    rowKind: text(r[15]), // P 単品/親バリエーション/子バリエーション
+    listPriceExTax: num(r[27]), // AB 定価(税抜)。「O」は isOpenPrice
+    weightKg: num(r[53]), // BB 重量
+    cordLengthMm: num(r[56]), // BE コード長
+    inclinedCeiling: num(r[57]), // BF 傾斜天井
+    raValue: num(r[63]), // BL Ra
+    initialBulbType: text(r[70]), // BS 付属電球
+    brightnessLm: num(r[71]), // BT ルーメン
+    colorTempLow: num(r[72]), // BU 色温度(下限)
+    colorTempHigh: num(r[73]), // BV 色温度(上限)
+    stepSwitching: text(r[78]), // CA 段調光
+    opCategory: text(r[132]), // EC その他管理用カテゴリ1
   };
 }
 

@@ -16,6 +16,12 @@ type Image = { imageType: string; sortNo: number; fileName: string };
 
 export type CfColumnSource = {
   extra: Prisma.JsonValue;
+  name: string;
+  registerFlag: string | null;
+  listPriceExTax: number | null;
+  height2Mm: number | null;
+  bodyColor: string | null;
+  setComponents: Array<{ role: string; componentModel: string }>;
   summary: string | null;
   modelNumber: string | null;
   combinationModel: string | null;
@@ -38,6 +44,18 @@ export type CfColumnSource = {
   descriptions: Prisma.JsonValue;
   videoHtmls: Prisma.JsonValue;
   fanAttrs: {
+    motorType: string | null;
+    bladeCount: number | null;
+    rotationSpeed: number | null;
+    windLevels: number | null;
+    heightToBladeMm: number | null;
+    lightCount: number | null;
+    lightKind: string | null;
+    colorCategory: string | null;
+    bladeColor1: string | null;
+    bladeColor2: string | null;
+    dimming: string | null;
+    tatamiFrom: number | null;
     windSpeed: Prisma.Decimal | null;
     windVolume: Prisma.Decimal | null;
     windVolumeLabel: string | null;
@@ -74,6 +92,68 @@ function isDefaultVariation(p: CfColumnSource): boolean {
     v.additionalLeadTime == null &&
     v.modelNumber === (p.modelNumber ?? p.combinationModel)
   );
+}
+
+const SET_ROLE_COLS: Array<[string, number]> = [
+  ["FAN", 23],
+  ["LIGHT", 24],
+  ["PIPE", 25],
+  ["FLANGE", 26],
+  ["REMOTE", 27],
+  ["BLADE", 28],
+  ["OPTION", 29],
+];
+
+// 製品画像HTML・SPEC HTML(original_JPG.bas / spec.bas)が読むセル。キーは実シートの列番号(1始まり)
+function specCellsOf(p: CfColumnSource, x: Record<string, unknown>): Record<string, unknown> {
+  const f = p.fanAttrs;
+  const models = x.cfVariationModels as Array<string | null>;
+  const imgs = x.cfImageCells as Array<string | null>;
+  const cells: Record<number, unknown> = {
+    1: p.registerFlag,
+    17: p.makerDisplayName,
+    19: p.name,
+    20: p.summary,
+    21: p.combinationModel,
+    22: p.modelNumber,
+    30: models[0],
+    31: models[1],
+    32: models[2],
+    33: p.widthMm,
+    34: p.heightMm,
+    35: p.height2Mm,
+    36: f?.heightToBladeMm,
+    37: x.weightRaw,
+    40: p.isOpenPrice ? "O" : p.listPriceExTax,
+    41: x.listPriceRaw,
+    56: f?.motorType,
+    57: f?.bladeCount,
+    58: x.windSpeedCell,
+    59: x.windVolumeCell,
+    60: f?.rotationSpeed,
+    61: f?.windLevels,
+    62: x.pipeLengthCell,
+    64: f?.lightCount,
+    65: f?.lightKind,
+    67: f?.colorCategory,
+    68: p.bodyColor,
+    69: f?.bladeColor1,
+    70: f?.bladeColor2,
+    71: x.rhythmRaw,
+    72: f?.dimming,
+    73: x.remoteRaw,
+    77: x.lumenRaw,
+    78: f?.tatamiFrom,
+    79: f?.tatamiTo,
+    80: x.angledRaw,
+    87: p.detail,
+    113: imgs[0],
+    143: p.images.find((i) => i.imageType === "ORIGINAL" && i.sortNo === 1)?.fileName ?? null,
+  };
+  for (const [role, col] of SET_ROLE_COLS) cells[col] = p.setComponents.find((c) => c.role === role)?.componentModel ?? null;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(cells)) if (v != null && v !== "") out[k] = v;
+  return out;
 }
 
 const cache = new WeakMap<object, Record<string, unknown>>();
@@ -147,6 +227,7 @@ export function cfColumnValues(p: CfColumnSource): Record<string, unknown> {
     variationImageRaw: variation(1)?.imageName ?? null,
     fsMainImageCells: [image("MAIN", 1), image("MAIN", 2)],
   };
+  values.specCells = specCellsOf(p, values);
   cache.set(p, values);
   return values;
 }
