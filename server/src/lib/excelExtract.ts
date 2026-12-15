@@ -1,5 +1,5 @@
 // 現行2ブック（ペンダントライト一覧.xlsm / シーリングファン一覧.xlsb）の解析
-// tools/import/extract.py と同じマッピングの TypeScript 移植（Web画面からのインポート用）
+// Web画面のインポートと CLI(scripts/import-excel.ts) の両方で使う
 import * as XLSX from "xlsx";
 import { plRowColumns, plRowImages } from "./plRowColumns.js";
 import { cfStatusFromArrival } from "./cfArrival.js";
@@ -43,7 +43,7 @@ export type AmazonAsinRow = {
 };
 export type AmazonAsinSheet = { account: "IV" | "SD"; rows: AmazonAsinRow[] };
 
-// ---------- ユーティリティ（extract.py と同等） ----------
+// ---------- ユーティリティ ----------
 
 type Cell = string | number | boolean | Date | null | undefined;
 type Row = Cell[];
