@@ -146,7 +146,7 @@ function num(v: string | number | { toString(): string } | null | undefined): nu
   const n = Number(String(v));
   return Number.isFinite(n) ? n : 0;
 }
-// 幅・高さ・重量の生数値(取込のextra.*Raw。小数誤差込みで比較する。無ければ列値)
+// 幅・高さ・重量の数値(cfColumnValues の *Raw。小数のまま比較する。無ければ列値)
 function rawNum(p: ProductFull, key: string, fallback: unknown): number {
   const v = ex(p)[key];
   if (typeof v === "number") return v;
@@ -234,7 +234,7 @@ export function cfFsCategories(p: ProductFull): string[] {
   if (width < SMALL_TYPE_WIDTH) cats.push("小型・コンパクトタイプ");
   if (rawNum(p, "heightRaw", p.heightMm) <= SLIM_TYPE_HEIGHT && light) cats.push("薄型・スリムタイプ");
   if (cfWeightForJudge(rawNum(p, "weightRaw", p.weightKg)) <= LIGHT_WEIGHT_TYPE2) cats.push("軽量・軽いタイプ");
-  // 風量: 数値セル(VarType=vbDouble)なら70以上、文字列"large1"も大風量。セル型は extra.windVolumeCell で判定
+  // 風量: 数値セル(VarType=vbDouble)なら70以上、文字列"large1"も大風量。セル型は cfColumnValues の windVolumeCell で判定
   const windCell = "windVolumeCell" in ex(p) ? ex(p).windVolumeCell : f?.windVolume != null ? num(f.windVolume) : exS(p, "windVolumeRaw");
   if (typeof windCell === "number") {
     if (AIR_VOL_E1 <= windCell) cats.push(`大風量タイプ/大風量タイプ ${lf}`);
@@ -273,7 +273,7 @@ function seihinName(p: ProductFull, modelConcat: string): string {
 // ---------- バリエーション ----------
 
 // 選択肢のあるバリエーション(シートのバリエーション1選択肢1〜3のうち値のあるもの)。項目名が空なら対象外
-// 取込の extra.variationAxisRaw / variationOptsRaw(シートのセルそのまま)を優先し、無ければ variations から
+// cfColumnValues の variationAxisRaw / variationOptsRaw(バリエーションの項目名・選択肢)を優先し、無ければ variations から
 function choiceVars(p: ProductFull): string[] {
   const e = ex(p);
   if (Array.isArray(e.variationOptsRaw)) {
@@ -413,7 +413,7 @@ export function generateFsCfSubCsv(
       case "image_alt": {
         // メイン画像(画像データM1〜M2)のうち .jpg を含むもの。1枚目=メイン画像、2枚目=イメージ画像2
         // コントロールカラムは現行は台帳照合(商品CSVと同じ)。u 固定
-        // 画像データM1・M2のセル(取込の extra.fsMainImageCells。無ければ MAIN 画像)
+        // 画像データM1・M2のセル(cfColumnValues の fsMainImageCells。無ければ MAIN 画像)
         const cells = ex(p).fsMainImageCells;
         const m12 = Array.isArray(cells)
           ? (cells as (string | null)[]).map((c) => c ?? "")

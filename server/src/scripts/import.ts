@@ -98,6 +98,7 @@ async function importProducts(file: string, makerMap: Map<string, number>) {
         variations = [],
         setComponents = [],
         channelPrices = [],
+        extra: _extra, // products.extra は廃止(2026-12-15)。extract.py の出力にはまだあるので捨てる
         ...productFields
       } = p;
 

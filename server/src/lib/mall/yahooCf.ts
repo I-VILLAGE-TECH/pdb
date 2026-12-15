@@ -1,7 +1,7 @@
 // Yahoo 商品データ(CF: data_add 54列)・在庫・削除の行生成
 // 現行VBA ceilingfan/modules/Yahoo作成用.bas(SetSelectRangeCSV_yahoo / SetOverwriteCSV_Yahoo / Set*)と、
 // そこから呼ばれる Shopserve用.bas の共通関数(メイン紹介文 / サブ紹介文1 / SetInstallMov(YAHOO, YAHOO_SMP))を再現する。
-// シートのセル値は取込済みの項目(products / product_fan_attrs / set_components / extra)から読む(excelExtract.ts の extractCf)。
+// シートのセル値は商品のカラム(products / product_fan_attrs / set_components。台帳のセルの形は cfColumnValues.ts)から読む。
 import type { ProductFull } from "../mallCsv.js";
 import { cfHasLightModel, cfMaker, cfModelConcat } from "../fsCfGoods.js";
 import { cfFunctionIcons, cfPageTitle } from "../fsCfComments.js";
@@ -29,19 +29,19 @@ export const YAHOO_CF_ADD_HEADER = [
 ];
 
 // ---------------- セル読み出し ----------------
-function extra(p: ProductFull): Record<string, unknown> {
+function cfValues(p: ProductFull): Record<string, unknown> {
   return cfColumnValues(p);
 }
 function exs(p: ProductFull, key: string): string {
-  const v = extra(p)[key];
+  const v = cfValues(p)[key];
   return v == null ? "" : String(v);
 }
 function exNum(p: ProductFull, key: string): number | null {
-  const v = extra(p)[key];
+  const v = cfValues(p)[key];
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 function exCell(p: ProductFull, key: string): number | string | null {
-  const v = extra(p)[key];
+  const v = cfValues(p)[key];
   return typeof v === "number" || typeof v === "string" ? v : null;
 }
 function component(p: ProductFull, role: string): string {
@@ -84,14 +84,14 @@ const weightNum = (p: ProductFull) => exNum(p, "weightRaw") ?? (p.weightKg == nu
 const arrivalText = (p: ProductFull) => exs(p, "arrivalText"); // 入荷待ち文言
 const variationAxis = (p: ProductFull) => exs(p, "variationAxisRaw");
 function variationOpts(p: ProductFull): [string, string, string] {
-  const raw = extra(p).variationOptsRaw;
+  const raw = cfValues(p).variationOptsRaw;
   const a = Array.isArray(raw) ? raw : [];
   return [0, 1, 2].map((i) => (a[i] == null ? "" : String(a[i]))) as [string, string, string];
 }
 // 画像データ M1〜E1 の生セル(INPUT_COL 112〜135 相当)
 const IMG = { M1: 0, M2: 1, FHtml1: 2, MV_YA: 5, I1: 7, S1: 17, F1: 19, R1: 22, E1: 23 } as const;
 function imageCells(p: ProductFull): string[] {
-  const raw = extra(p).cfImageCells;
+  const raw = cfValues(p).cfImageCells;
   const a = Array.isArray(raw) ? raw : [];
   return Array.from({ length: 24 }, (_, i) => (a[i] == null ? "" : String(a[i])));
 }

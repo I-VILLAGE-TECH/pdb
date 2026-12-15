@@ -1,7 +1,7 @@
 // futureshop 商品CSV(CF版)の商品単位の列(商品名・キーワード・Description 等)
 // 現行VBA(ceilingfan/modules/futureshop商品CSV.bas の SetOverwriteCSV_fs と、そこから呼ばれる
 // Shopserve用.bas の共通関数: 商品名 / Set小型軽量傾斜等 / Set型番連結 / 商品ページキーワード / 並び順番号 等)を再現する。
-// シートのセル値は取込済みの項目(products / product_fan_attrs / set_components / extra)から読む。
+// シートのセル値は商品のカラム(products / product_fan_attrs / set_components。台帳のセルの形は cfColumnValues.ts)から読む。
 import type { Prisma } from "@prisma/client";
 import { cfMakerNotation } from "./cfMakerNames.js";
 import { cfColumnValues } from "./cfColumnValues.js";
@@ -28,11 +28,11 @@ export const cfWeightForJudge = (kg: number): number => Number(kg.toPrecision(15
 // 電動昇降機(カテゴリ・商品名が特別扱い)
 export const CF_LIFTER_CODES = new Set(["OXO001", "OXO002", "OXO003", "OXO004", "OXO007", "PXO001", "PXO002"]);
 
-function extra(p: ProductFull): Record<string, unknown> {
+function cfValues(p: ProductFull): Record<string, unknown> {
   return cfColumnValues(p);
 }
 function exs(p: ProductFull, key: string): string {
-  const v = extra(p)[key];
+  const v = cfValues(p)[key];
   return v == null ? "" : String(v);
 }
 function component(p: ProductFull, role: string): string {
@@ -78,10 +78,10 @@ function squeeze(s: string): string {
 export function cfModelConcat(p: ProductFull): string {
   let out = "";
   if (p.combinationModel) out = `${p.combinationModel}/`;
-  const vFromExtra = Array.isArray(extra(p).cfVariationModels)
-    ? (extra(p).cfVariationModels as (string | null)[])
+  const vFromExtra = Array.isArray(cfValues(p).cfVariationModels)
+    ? (cfValues(p).cfVariationModels as (string | null)[])
     : null;
-  // 取込済みextraがあればシートのバリエーション型番セルそのまま。無ければ複数バリエーション時のみ代用
+  // 型番_バリエーション1〜3(cfColumnValues)があればそのまま。無ければ複数バリエーション時のみ代用
   const vModels = vFromExtra
     ? [vFromExtra[0] ?? "", vFromExtra[1] ?? "", vFromExtra[2] ?? ""]
     : p.variations.length > 1
@@ -130,7 +130,7 @@ function cfFeatureWords(p: ProductFull): string {
     if (f?.lightCount != null) s += `${f.lightCount}灯 `;
   }
   // セルの生数値で判定(幅・高さの小数誤差は現行どおり。重量は cfWeightForJudge)。空セルは0扱い(VBAの比較)なので未入力は薄型/小型/軽量に該当する
-  const raw = (key: string, fallback: unknown) => Number(extra(p)[key] ?? fallback ?? 0);
+  const raw = (key: string, fallback: unknown) => Number(cfValues(p)[key] ?? fallback ?? 0);
   if (raw("heightRaw", p.heightMm) <= SLIM_TYPE_HEIGHT && light) s += "薄型 ";
   if (raw("widthRaw", p.widthMm) < SMALL_TYPE_WIDTH) s += "小型 ";
   if (cfWeightForJudge(raw("weightRaw", p.weightKg)) <= LIGHT_WEIGHT_TYPE2) s += "軽量 ";
@@ -184,7 +184,7 @@ export function cfPageKeywords(p: ProductFull): string {
   ]) {
     if (m) s += `${m},`;
   }
-  const vModels = Array.isArray(extra(p).cfVariationModels) ? (extra(p).cfVariationModels as (string | null)[]) : [];
+  const vModels = Array.isArray(cfValues(p).cfVariationModels) ? (cfValues(p).cfVariationModels as (string | null)[]) : [];
   for (const v of vModels) {
     if (v && !s.includes(v)) s += `${v},`;
   }
@@ -254,7 +254,7 @@ export function cfOtherServiceStatus(p: ProductFull): string {
 
 // JANコードWide: セル生値の「'」「,」を除き先頭13文字を全角化(StrConv vbWide。半角スペースも全角になる)
 export function cfJanWide(p: ProductFull): string {
-  const raw = extra(p).janRaw != null ? exs(p, "janRaw") : (p.janCode ?? "");
+  const raw = cfValues(p).janRaw != null ? exs(p, "janRaw") : (p.janCode ?? "");
   if (raw === "-" || raw === "'-") return "";
   const s = raw.replace(/'/g, "").replace(/,/g, "").slice(0, 13);
   return s.replace(/[\x20-\x7e]/g, (c) => (c === " " ? "　" : String.fromCharCode(c.charCodeAt(0) + 0xfee0)));

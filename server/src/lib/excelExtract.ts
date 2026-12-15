@@ -426,17 +426,17 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
       otherSheet: g.sheet === PL_OTHER_SHEET, // その他別管理一覧FSの商品
       optionMode: sheetModes.get(g.sheet) === "Optionモード", // シートのA1セル(Variationモード/Optionモード)
       templateRelKey: templateFollows.get(parentCode) ?? null,
-      // 出力が読む値は通常のカラムに持つ(商品種別・その他管理用カテゴリ・寸法・SPEC HTML の各行・行ごとの画像は
-      // バリエーションのカラム。lib/plColumnValues.ts)
-      extra: {
-        ledgerDateTexts: ledgerDates.texts, // 作業日等の列で日付にならなかった原文(★・△・文字付きの日付)
-        yahooRakutenPublished: s(p[136]),
-        catalog: s(p[148]),
-        shopserveModel: s(p[134]),
-        autoKeywords: s(p[129]),
-        manualKeywords: s(p[130]),
-        attachableCount: numInt(p[157]),
-      },
+      // 作業日等の列で日付にならなかった原文(★・△・文字付きの日付)
+      workDateText: ledgerDates.texts?.workDate ?? null,
+      newRegDateText: ledgerDates.texts?.newRegDate ?? null,
+      publishedDateText: ledgerDates.texts?.publishedDate ?? null,
+      eolDateText: ledgerDates.texts?.eolDate ?? null,
+      // 出力では使っていない台帳の項目(取付可能数は lightingAttrs.attachableCount)
+      internalKeywordsAuto: s(p[129]), // DZ 自動生成内部キーワード
+      internalKeywordsManual: s(p[130]), // EA 手動入力内部キーワード
+      shopserveModel: s(p[134]), // EE ショップサーブ型番
+      yahooRakutenPublished: s(p[136]), // EG Yahoo・楽天の掲載
+      catalog: s(p[148]), // ES カタログ
       lightingAttrs: {
         bulbType: s(p[75]),
         bulbKind: s(p[74]),
@@ -702,12 +702,10 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
       exampleUrl: s(row[143]),
       memo: s(row[5]), // 作業メモ欄(F列)
       note: s(row[103]), // 備考(CZ列)
-      // 出力が読む値は通常のカラムに持つ(lib/cfColumnValues.ts)。ここは出力の移行が済んでいない値だけ
-      extra: {
-        denaPrice: numInt(row[48]),
-        series: s(row[148]),
-        singleFlag: s(row[146]),
-      },
+      // 出力では使っていない台帳の項目
+      denaPrice: numInt(row[48]), // AW 販売価格3 DeNA
+      singleFlag: s(row[146]), // EQ 単品フラグ
+      seriesName: s(row[148]), // ES シリーズ
       channelPrices: amazonPrice ? [{ channelCode: "amazon", price: amazonPrice }] : [],
       fanAttrs: {
         motorType: s(row[55]),

@@ -15,7 +15,6 @@ type Variation = {
 type Image = { imageType: string; sortNo: number; fileName: string };
 
 export type CfColumnSource = {
-  extra: Prisma.JsonValue;
   name: string;
   registerFlag: string | null;
   listPriceExTax: number | null;
@@ -158,7 +157,7 @@ function specCellsOf(p: CfColumnSource, x: Record<string, unknown>): Record<stri
 
 const cache = new WeakMap<object, Record<string, unknown>>();
 
-/** 出力が読む CF の台帳の値(キーは以前の extra の写しと同じ)。それ以外の extra のキーはそのまま */
+/** 出力が読む CF の台帳の値(キーは以前の extra の写しと同じ。extra は読まない) */
 export function cfColumnValues(p: CfColumnSource): Record<string, unknown> {
   const hit = cache.get(p);
   if (hit) return hit;
@@ -174,7 +173,6 @@ export function cfColumnValues(p: CfColumnSource): Record<string, unknown> {
   const watt = f?.wattEquivalent != null && NUMERIC.test(f.wattEquivalent) ? Number(f.wattEquivalent) : null;
 
   const values: Record<string, unknown> = {
-    ...((p.extra ?? {}) as Record<string, unknown>),
     priority: p.priority,
     amazonDeleteFlag: p.amazonDeleteFlag,
     yahooListPriceUrl: p.yahooListPriceUrl,

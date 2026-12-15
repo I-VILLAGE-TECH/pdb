@@ -288,13 +288,26 @@ model Product {
   memo             String? @db.Text // メモ(PL EQ列 備考 / CF F列 作業メモ欄)
   note             String? @db.Text // 手書き欄(PL EF列。キーワード) / 備考(CF CZ列)
 
-  // 台帳の作業管理列(PL EK〜EO列)。日付でないセル(★・△や文字付き)は extra.ledgerDateTexts に原文を残す
+  // 台帳の作業管理列(PL EK〜EO列)。日付でないセル(★・△や文字付き)は 〜Text に原文を残す
   workDate      DateTime? @map("work_date") @db.Date // 作業日
   inputBy       String?   @map("input_by") // 入力者
   newRegDate    DateTime? @map("new_reg_date") @db.Date // 新規登録日
   publishedDate DateTime? @map("published_date") @db.Date // 公開日
   eolDate       DateTime? @map("eol_date") @db.Date // 生産終了(日付)
-  extra            Json? // 移行時に未マッピングの列を退避
+  workDateText      String? @map("work_date_text") // 作業日のセルが日付でないときの原文(例「2026/6/19★価格改定」)
+  newRegDateText    String? @map("new_reg_date_text") // 新規登録日の原文(同上)
+  publishedDateText String? @map("published_date_text") // 公開日の原文(同上)
+  eolDateText       String? @map("eol_date_text") // 生産終了の原文(同上)
+
+  // 台帳にあり、出力では使っていない項目
+  internalKeywordsAuto   String? @map("internal_keywords_auto") @db.Text // 自動生成内部キーワード(PL DZ列)
+  internalKeywordsManual String? @map("internal_keywords_manual") @db.Text // 手動入力内部キーワード(PL EA列)
+  shopserveModel         String? @map("shopserve_model") // ショップサーブ型番(PL EE列)
+  yahooRakutenPublished  String? @map("yahoo_rakuten_published") // Yahoo・楽天の掲載 ○公開 ×非公開(PL EG列)
+  catalog                String? // カタログ(PL ES列)
+  denaPrice              Int?    @map("dena_price") // 販売価格3 DeNA(税込)(CF AW列)
+  singleFlag             String? @map("single_flag") // 単品フラグ(CF EQ列)
+  seriesName             String? @map("series_name") // シリーズ(CF ES列)
 
   lightingAttrs ProductLightingAttrs?
   fanAttrs      ProductFanAttrs?
