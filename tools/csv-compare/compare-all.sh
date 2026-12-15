@@ -34,15 +34,4 @@ echo "== 作業ツリー"
 (cd "$ROOT/server" && npx tsx src/scripts/export-all.ts --out "$WORK/head" "$@" 2>/dev/null | cut -f1,2)
 
 echo "== 差分"
-# 違うファイルごとに、認めた違い(allowed_diff.py の説明)だけかを判定する
-status=0
-while IFS= read -r f; do
-  rel="${f#$WORK/base/}"
-  echo "$rel"
-  if [ ! -f "$WORK/head/$rel" ]; then echo "  作業中の出力に無い"; status=1; continue; fi
-  python3 "$ROOT/tools/csv-compare/allowed_diff.py" "$f" "$WORK/head/$rel" || status=1
-done < <(diff -rq -x _summary.tsv "$WORK/base" "$WORK/head" 2>&1 | sed -n 's/^Files \(.*\) and .* differ$/\1/p')
-only=$(diff -rq -x _summary.tsv "$WORK/base" "$WORK/head" | grep '^Only in' || true)
-if [ -n "$only" ]; then echo "$only"; status=1; fi
-if [ $status -eq 0 ]; then echo "すべて一致(認めた違いを除く)"; else echo "認めていない違いがあります"; fi
-exit $status
+exec "$ROOT/tools/csv-compare/diff-outputs.sh" "$WORK/base" "$WORK/head"

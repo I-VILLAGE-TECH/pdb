@@ -126,6 +126,8 @@ npm run dev               # /api・/uploads は :8080 へプロキシ（vite.con
 | `npm run db:migrate` | スキーマ変更のマイグレーション作成・適用（開発用） |
 | `npm run db:seed` | seed再投入（upsertなので再実行可） |
 | `npx tsx src/scripts/import-excel.ts <ブック> [--replace]` | Excel取込のCLI版（画面の取込と同じ処理。後述） |
+| `npm test` | 単体テスト（台帳の列とカラムの対応など。DB不要） |
+| `npm run test:golden` | 全出力を保存した正解と比べる（初回は `-- init`。[tools/csv-compare/README.md](tools/csv-compare/README.md)） |
 | `npm run db:extract-masters` | 既存データから汎用コードマスタ（master_items）を抽出投入 |
 | `npx prisma studio` | DBの中身をブラウザで確認 |
 

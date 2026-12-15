@@ -32,3 +32,26 @@ python3 ../tools/csv-compare/compare.py \
 - 出力: キーの片側のみ件数、キー内の行数不一致、セル一致率、列ごとの差分件数と例(長いセルは最初に食い違う位置の前後)。
   `--json` で全差分を保存
 - macOS のファイル名(NFD)でも glob が当たるようにしてある
+
+## 出力の正解ファイルとの比較(golden.sh)
+
+出力の作り方を変えたときに、すべての出力(CSV・HTML・画像の出力計画)が変わっていないかを、保存してある正解と比べる。
+変える前のコードで基準を作り直す必要がないので、DB の型を変えたあとでも使える(compare-all.sh は変える前のコードで基準を作る)。
+
+```sh
+cd product-db
+tools/csv-compare/golden.sh init            # 最初に1回: ローカルの DB を専用 DB に写し、今の出力を正解として保存
+tools/csv-compare/golden.sh                 # 比べる(終了コード 0 = 一致、1 = 認めていない違いがある)
+tools/csv-compare/golden.sh --only amazon   # 一部の出力だけ比べる
+tools/csv-compare/golden.sh update          # 違いを確かめて正しいと判断したら、正解を作り直す(--only も使える)
+```
+
+server/ からは `npm run test:golden -- <コマンド>` でも実行できる。
+
+- 専用 DB(`productdb_golden`)を使うので、ローカルの DB で取込や画面の編集をしても正解はずれない
+- 比べるたびに専用 DB へマイグレーションを当てる。本番と同じく「既存のデータにマイグレーションを当てた結果」で比べられる
+- Amazon の在庫は今日の日付で変わるため、今日は正解を作った日に固定する(`tmp/golden/today.txt`。AMAZON_TODAY)
+- 違いの判定は compare-all.sh と同じ(diff-outputs.sh・allowed_diff.py。計算誤差の桁・前後の空白は認めた違い)
+- 置き場所は `product-db/tmp/golden/`(商品データを含むため git の管理外)。1回あたり約2分
+
+単体テスト(DB を使わない。台帳の列とカラムの対応・カラムから台帳の値の形を作る処理)は server/ で `npm test`。

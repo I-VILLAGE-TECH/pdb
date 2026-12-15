@@ -115,7 +115,7 @@ function ledgerDate(v: Cell): { date: string | null; text: string | null } {
 // 取込で使う主な列の見出しに決まった語が含まれるかを確かめ、違えば取り込まずに止める。
 // 見出しは全角・半角を揃え(NFKC)、空白・改行を除いて比べる
 type HeaderAnchor = [col: number, keyword: string];
-const PL_HEADER_ANCHORS: Record<string, HeaderAnchor[]> = {
+export const PL_HEADER_ANCHORS: Record<string, HeaderAnchor[]> = {
   ペンダントライト一覧: [
     [0, "投入フラグ"], [4, "販売終了"], [7, "メーカID"], [13, "カラー"], [15, "製品識別"], [16, "fazoo管理型番親"],
     [18, "fazoo管理型番(ユニーク)"], [24, "メーカー型番"], [26, "仕入れ値"], [29, "販売価格"], [50, "照明幅"],
@@ -129,7 +129,7 @@ const PL_HEADER_ANCHORS: Record<string, HeaderAnchor[]> = {
     [138, "入力者"], [139, "新規登録日"], [140, "公開日"], [141, "生産終了"], [145, "備考"],
   ],
 };
-const CF_HEADER_ANCHORS: HeaderAnchor[] = [
+export const CF_HEADER_ANCHORS: HeaderAnchor[] = [
   [2, "入荷予定"], [5, "作業メモ欄"], [6, "入荷待ち文言"], [9, "識別番号"], [15, "ID商品管理"], [16, "メーカー"],
   [18, "商品概要"], [20, "組み合わせ型番"], [32, "幅"], [36, "重量"], [66, "カラー種別"], [67, "本体カラー"],
   [80, "保障期間"], [86, "サブ紹介文"], [98, "通常出荷納期"], [103, "備考"], [112, "画像データ1"],
