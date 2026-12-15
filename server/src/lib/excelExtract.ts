@@ -558,7 +558,7 @@ export function cfRowColumns(row: Row) {
       reserveStartAt: cellDate(row[7]), // 予約・セール開始 / 在庫切れの入荷日(日付でないメモ書きは持たない)
       reserveEndAt: cellDate(row[8]), // 予約・セール終了
       // 商品名・サブ紹介文1は前後の空白も台帳のまま持つ(出力は商品名の末尾の空白を型番との区切りに使っている)
-      summary: s(row[18]) ? rawS(row[19]) : null,
+      summary: rawS(row[19]), // T 商品名(S が空のときも T をそのまま持つ。出力は T 列として使う)
       detail: rawS(row[86]),
     },
     fanAttrs: {
@@ -658,7 +658,10 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
       [85, "サブ紹介文_個別"],
       [87, "サブ紹介文2"],
     ] as Array<[number, string]>) {
-      const body = s(row[idx]);
+      // サブ紹介文_個別は空白だけのセルも「入力あり」として持つ(Yahoo・Amazon のマクロは空白だけでも入力ありと判定する。
+      // futureshop は空白だけなら入力なしとする: fsCfComments.ts。業務確認 No.6)
+      const cell = row[idx];
+      const body = s(cell) ?? (label === "サブ紹介文_個別" && typeof cell === "string" && cell !== "" ? cell : null);
       if (body) descriptions.push({ label, body });
     }
 

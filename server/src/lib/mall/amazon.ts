@@ -118,10 +118,11 @@ let run: AmazonRun = { channelId: -1, asins: new Map(), cells: new WeakMap() };
 
 async function loadRun(channelId: number): Promise<AmazonRun> {
   const rows = await prisma.amazonAsin.findMany();
+  // 商品ID(JAN・UPC)は文字のまま使う(数値にすると、文字で入れた先頭の 0 が落ちる)
   const asins = new Map<string, Asin>(
     rows.map((r) => [
       `${r.account === "SD" ? "sd" : "iv"}:${r.sku}`,
-      { id: cellOf(r.productIdValue), type: cellOf(r.productIdType), ch: r.fulfillmentChannel, dup: r.duplicated },
+      { id: r.productIdValue, type: cellOf(r.productIdType), ch: r.fulfillmentChannel, dup: r.duplicated },
     ])
   );
   return { channelId, asins, cells: new WeakMap() };

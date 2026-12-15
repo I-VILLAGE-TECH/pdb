@@ -23,11 +23,11 @@ function only(products: ProductJson[], code: string): ProductJson {
 }
 
 describe("cfRowColumns", () => {
-  it("台帳の値のまま持つ(商品名は空白込み。概要が空なら持たない)", () => {
+  it("台帳の値のまま持つ(商品名は空白込み。S 列が空でも T 列を持つ)", () => {
     const c = cfRowColumns(row({ 18: "概要", 19: "商品名 ", 86: " 紹介文\n" }) as never);
     expect(c.product.summary).toBe("商品名 ");
     expect(c.product.detail).toBe(" 紹介文\n");
-    expect(cfRowColumns(row({ 19: "商品名" }) as never).product.summary).toBeNull();
+    expect(cfRowColumns(row({ 19: "商品名" }) as never).product.summary).toBe("商品名");
   });
 
   it("返金保証: ○=90日、なし=0日、空=null", () => {
@@ -91,6 +91,16 @@ describe("extractCf", () => {
   it("出力に使わない台帳の項目もカラムとして持つ(DeNA価格・単品・シリーズ)", () => {
     const r = extractWorkbook(cfBook({ rows: [cfCells("ODE003", { 48: 12345.6, 146: "単品", 148: "WFシリーズ" })] }));
     expect(only(r.products, "ODE003")).toMatchObject({ denaPrice: 12346, singleFlag: "単品", seriesName: "WFシリーズ" });
+  });
+
+  it("サブ紹介文_個別は空白だけのセルも持つ(Yahoo・Amazon のマクロは入力ありと判定する)", () => {
+    const r = extractWorkbook(cfBook({ rows: [cfCells("ODE007", { 85: "  ", 87: "  " })] }));
+    expect(only(r.products, "ODE007").descriptions).toEqual([{ label: "サブ紹介文_個別", body: "  " }]);
+  });
+
+  it("S 列が空でも T 列を商品名(summary)として持つ", () => {
+    const r = extractWorkbook(cfBook({ rows: [cfCells("ODE008", { 18: null, 19: "シーリングファン XX " })] }));
+    expect(only(r.products, "ODE008")).toMatchObject({ name: "シーリングファン XX", summary: "シーリングファン XX " });
   });
 
   it("商品コードの形でない行は読まない", () => {
