@@ -13,6 +13,8 @@ import {
   CF_GENRES,
   NumberingError,
   PL_MOUNTS,
+  manualCodeError,
+  manualCodeKind,
   proposeCode,
   skuCodeOf,
   usedCodePrefix,
@@ -527,8 +529,9 @@ const numberingBody = z.discriminatedUnion("scheme", [
     baseCode: z.string().nullish(),
     // 一括登録で、同じ依頼の前の行で採番した型番を元にするとき(0 始まりの行番号)
     baseRef: z.number().int().min(0).nullish(),
-    mount: z.enum(PL_MOUNTS),
+    mount: z.enum(PL_MOUNTS).nullish(), // その他別管理一覧FS(otherSheet)では送らない
     color: z.string().min(1),
+    otherSheet: z.boolean().optional(), // その他別管理一覧FS の型番(OPAW-0010-BK)で採番する
   }),
   z.object({
     scheme: z.literal("CF"),
@@ -566,6 +569,7 @@ export const productBody = z.object({
   listPriceInTax: z.number().int().nullish(),
   isOpenPrice: z.boolean().optional(),
   sellingPriceExTax: z.number().int().nullish(),
+  priceAddon: z.number().int().nullish(), // 販売価格の加算額(CF)
   sellingPrice: z.number().int().nullish(),
   totalPrice: z.number().int().nullish(),
   priceControlled: z.boolean().optional(),
@@ -664,7 +668,15 @@ async function resolveNumbering(db: Tx | typeof prisma, n: NumberingInput, baseC
   }
   if (!makerCode) throw new NumberingError("メーカーを選んでください");
   if (n.scheme === "PL") {
-    return { scheme: "PL", makerCode, mode: n.mode, baseCode: baseCode ?? n.baseCode, mount: n.mount, color: n.color };
+    return {
+      scheme: "PL",
+      makerCode,
+      mode: n.mode,
+      baseCode: baseCode ?? n.baseCode,
+      mount: n.mount,
+      color: n.color,
+      otherSheet: n.otherSheet,
+    };
   }
   return { scheme: "CF", makerCode, series: n.series, genre: n.genre };
 }
@@ -713,10 +725,31 @@ async function nextSheetRow(db: Tx | typeof prisma, productCode: string): Promis
 
 type CreateInput = Omit<z.infer<typeof productBody>, "numbering" | "productCode"> & { productCode?: string };
 
-/** 商品を1件登録する。numbering があれば採番し、無ければ productCode をそのまま使う */
+/**
+ * 手で入れた型番を、採番と同じ規則で確かめる(番号の抜け・欠番の再利用を防ぐ。業務回答 2026-12-17 No.6)。
+ * 台帳の形(PL・その他別管理一覧FS・CF)でない型番は、管理者だけが登録できる
+ */
+async function assertManualCode(tx: Tx, productCode: string, makerId: number | null | undefined, isAdmin: boolean) {
+  const makerCode = makerId != null ? (await tx.maker.findUnique({ where: { id: makerId }, select: { makerCode: true } }))?.makerCode : null;
+  const kind = manualCodeKind(productCode, makerCode);
+  if (!kind) {
+    if (isAdmin) return;
+    throw httpError(
+      `型番 ${productCode} は台帳の形(例 OD-0010E-CL / OPAW-0010-BK / OCB039)ではありません。この形以外の型番は管理者だけが登録できます`,
+      400
+    );
+  }
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(${NUMBERING_LOCK_KEY})::text`;
+  const rows = await tx.product.findMany({ where: { productCode: { startsWith: kind.prefix } }, select: { productCode: true } });
+  const err = manualCodeError(productCode, kind, rows.map((r) => r.productCode));
+  if (err) throw httpError(err, 400);
+}
+
+/** 商品を1件登録する。numbering があれば採番し、無ければ productCode を規則に合うか確かめてから使う */
 async function createProduct(
   input: CreateInput,
   numbering: NumberingInput | undefined,
+  isAdmin: boolean,
   baseCode?: string | null
 ) {
   const { lightingAttrs, fanAttrs, releaseDate, ...rest } = input;
@@ -731,6 +764,7 @@ async function createProduct(
       codeFields = { ...a.fields, ...(rest.makerId == null && a.makerId != null && { makerId: a.makerId }) };
     } else {
       if (!productCode) throw httpError("型番を入れてください", 400);
+      await assertManualCode(tx, productCode, rest.makerId, isAdmin);
       skuCode = skuCodeOf(productCode, 1);
     }
     const body = withCfStatus({ ...rest, ...codeFields, productCode }, rest.category, true);
@@ -831,7 +865,7 @@ productsRouter.post("/bulk", async (req, res, next) => {
             }
             baseCode = base.productCode;
           }
-          const created = await createProduct(input as CreateInput, numbering, baseCode);
+          const created = await createProduct(input as CreateInput, numbering, req.user?.role === "ADMIN", baseCode);
           results.push({ id: created.id, productCode: created.productCode, ok: true });
         }
       } catch (e) {
@@ -855,7 +889,7 @@ productsRouter.post("/bulk", async (req, res, next) => {
 productsRouter.post("/", async (req, res, next) => {
   try {
     const { numbering, ...input } = productBody.parse(req.body);
-    const product = await createProduct(input, numbering);
+    const product = await createProduct(input, numbering, req.user?.role === "ADMIN");
     res.status(201).json(product);
   } catch (e) {
     next(e);
