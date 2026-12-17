@@ -1,6 +1,6 @@
 // 台帳(シーリングファンデータ)の読み取り: 列とカラムの対応
 import { describe, expect, it } from "vitest";
-import { cfRowColumns, extractWorkbook, type ProductJson } from "../src/lib/excelExtract.js";
+import { cfPriceAddon, cfRowColumns, extractWorkbook, type ProductJson } from "../src/lib/excelExtract.js";
 import { cfBook, row, type Cells } from "./helpers/workbook.js";
 
 function cfCells(code: string, extra: Cells = {}): Cells {
@@ -61,7 +61,42 @@ describe("cfRowColumns", () => {
   });
 });
 
+describe("cfPriceAddon", () => {
+  it("販売価格の式で足している数字の合計(+450 も含める)", () => {
+    expect(cfPriceAddon("ROUND((AN12*0.47)+3000,0)")).toBe(3000);
+    expect(cfPriceAddon("ROUND(($AN12*0.47)+3000+450,0)")).toBe(3450);
+    expect(cfPriceAddon("ROUND(AN12*0.47,0)")).toBe(0);
+  });
+
+  it("(定価-5000)*率 … +5000 の形は、5000 を加工費として除く", () => {
+    expect(cfPriceAddon("ROUND(((AN12-5000)*0.47)+1000+5000,0)")).toBe(1000);
+    expect(cfPriceAddon("ROUND(((AN12-5000)*0.47)+5000+4000+450,0)")).toBe(4450);
+  });
+
+  it("手入力・定価販売・部品の合計など、この形でない式は null", () => {
+    expect(cfPriceAddon(undefined)).toBeNull();
+    expect(cfPriceAddon("AN12")).toBeNull();
+    expect(cfPriceAddon("AT13+(AT14*BL14)")).toBeNull();
+    expect(cfPriceAddon("16530+450")).toBeNull();
+    expect(cfPriceAddon("ROUND(((AN12+6000)*0.65)+450,0)")).toBeNull();
+  });
+});
+
 describe("extractCf", () => {
+  it("加算額は AT 列の値でなく式から読む", () => {
+    const r = extractWorkbook(
+      cfBook({
+        rows: [
+          cfCells("ODE010", { 39: 50000, 45: { t: "n", v: 26950, f: "ROUND((AN2*0.47)+3000+450,0)" } }),
+          cfCells("ODE011", { 39: 50000, 45: 26950 }),
+        ],
+      })
+    );
+    expect(only(r.products, "ODE010").priceAddon).toBe(3450);
+    expect(only(r.products, "ODE010").sellingPriceExTax).toBe(26950);
+    expect(only(r.products, "ODE011").priceAddon).toBeNull();
+  });
+
   it("セット型番があれば SET、バリエーション型番があればバリエーションにする", () => {
     const r = extractWorkbook(
       cfBook({

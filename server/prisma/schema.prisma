@@ -245,6 +245,7 @@ model Product {
   listPriceInTax   Int?     @map("list_price_intax") // 定価(税込)
   isOpenPrice      Boolean  @default(false) @map("is_open_price") // 定価"O"=オープン価格
   sellingPriceExTax Int?    @map("selling_price_extax") // 販売価格(税抜)
+  priceAddon       Int?     @map("price_addon") // 販売価格の加算額(CF)。台帳 AT 列の式 ROUND((AN*率)+3000+450,0) の足している数字(加工費の 5000 は除く)
   sellingPrice     Int?     @map("selling_price") // 販売価格(税込)
   totalPrice       Int?     @map("total_price") // 合計販売価格(税込・組み合わせ含む)
   priceControlled  Boolean  @default(false) @map("price_controlled") // 価格統制フラグ

@@ -117,6 +117,7 @@ export type Product = {
   // 追加の表示項目（一覧の全項目ピッカーで使用）
   costInTax: number | null;
   sellingPriceExTax: number | null;
+  priceAddon: number | null;
   pointRate: string | null;
   shippingEstimate: number | null;
   height2Mm: number | null;
