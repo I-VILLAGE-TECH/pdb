@@ -531,6 +531,22 @@ const CF_IMAGE_COLS: Array<[number, string, number]> = [
   [142, "ORIGINAL", 1],
 ];
 
+// 販売価格の加算額: 台帳には加算額の列がなく、AT 販売価格(税別)の式 ROUND((AN*率)+3000+450,0) に数字で書いてある。
+// 式の中で足している数字の合計を加算額とする(+450 も含める)。(AN-5000)*率 … +5000 の形の 5000 は加工費なので除く。
+// 式が無い(手入力)・定価販売(=AN)・部品の合計など、この形でない行は null
+export function cfPriceAddon(formula: string | null | undefined): number | null {
+  if (!formula) return null;
+  const f = formula.replace(/\s|\$/g, "").replace(/^=/, "").replace(/([A-Z]{1,3})\d+/g, "$1");
+  const m = f.match(/^ROUND\(\(*(?:AN|\(AN-(\d+)\))\*[\d.]+\)*((?:[+-]\d+)*)\)*,0\)$/);
+  if (!m) return null;
+  const fee = m[1] ? Number(m[1]) : 0;
+  const parts = (m[2].match(/[+-]\d+/g) ?? []).map(Number);
+  // 加工費の形は、引いた額と同じ額を足し戻している。その1つ分を除く
+  const i = fee ? parts.indexOf(fee) : -1;
+  if (fee && i < 0) return null;
+  return parts.filter((_, j) => j !== i).reduce((a, b) => a + b, 0);
+}
+
 // 状態は C 列「入荷予定」の値だけで決める(画面での保存と同じ規則。lib/cfArrival.ts)。
 // J 列の識別番号(identNo)は状態には使わない(C 列が空なら販売中=通常発送)
 function cfStatus(row: Row): string {
@@ -573,6 +589,10 @@ export function cfRowColumns(row: Row) {
 
 export function extractCf(wb: XLSX.WorkBook): ExtractResult {
   const rows = sheetRows(wb, CF_SHEET);
+  // 加算額は値でなく式から読む(sheetRows は値だけのため、AT 列のセルの式を直接見る)
+  const cfWs = wb.Sheets[CF_SHEET];
+  const cfTop = XLSX.utils.decode_range(cfWs["!ref"] ?? "A1").s.r;
+  const formulaAt = (ri: number, col: number): string | undefined => cfWs[XLSX.utils.encode_cell({ r: cfTop + ri, c: col })]?.f;
   checkHeaders(rows, CF_SHEET, 0, CF_HEADER_ANCHORS);
   const makers = new Map<string, MakerJson>();
   const products: ProductJson[] = [];
@@ -690,6 +710,7 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
       listPriceExTax: numInt(row[39]),
       listPriceInTax: numInt(row[40]),
       sellingPriceExTax: numInt(row[45]),
+      priceAddon: cfPriceAddon(formulaAt(ri, 45)), // 販売価格の加算額(AT 列の式から)
       sellingPrice: numInt(row[46]),
       totalPrice: numInt(row[46]),
       priceControlled: flag(row[38]),
@@ -784,7 +805,7 @@ const IMPORT_SHEETS = [
 ];
 
 export function extractWorkbook(buffer: Buffer): ExtractResult {
-  const wb = XLSX.read(buffer, { type: "buffer", cellDates: true, sheets: IMPORT_SHEETS });
+  const wb = XLSX.read(buffer, { type: "buffer", cellDates: true, cellFormula: true, sheets: IMPORT_SHEETS }); // 式は CF の加算額に使う
   if (wb.SheetNames.includes(CF_SHEET)) return extractCf(wb);
   if (wb.SheetNames.includes(PL_SHEET)) return extractPl(wb);
   throw new Error(

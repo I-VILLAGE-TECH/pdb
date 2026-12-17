@@ -39,6 +39,7 @@ export const PRODUCT_SECTIONS: Section[] = [
       { key: "listPriceInTax", label: "定価(税込)", type: "number" },
       { key: "isOpenPrice", label: "オープン価格", type: "checkbox" },
       { key: "sellingPriceExTax", label: "販売価格(税抜)", type: "number" },
+      { key: "priceAddon", label: "販売価格の加算額", type: "number", book: "CF" },
       { key: "sellingPrice", label: "販売価格(税込)", type: "number" },
       { key: "totalPrice", label: "合計販売価格(税込)", type: "number" },
       { key: "priceControlled", label: "価格統制", type: "checkbox" },

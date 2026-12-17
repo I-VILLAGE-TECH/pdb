@@ -69,7 +69,8 @@ export function ProductNew() {
   // 形式は商品種別で決まる(シーリングファンは CF、ペンダントライトは PL)
   const scheme: "PL" | "CF" = head.category === "CEILING_FAN" ? "CF" : "PL";
   const [manualCode, setManualCode] = useState(false);
-  const [plNum, setPlNum] = useState({ mode: "NEW_SERIES", baseCode: "", mount: "E", color: "" });
+  // otherSheet: その他別管理一覧FS の商品(型番 OPAW-0010-BK。取付方法の記号は無い)
+  const [plNum, setPlNum] = useState({ mode: "NEW_SERIES", baseCode: "", mount: "E", color: "", otherSheet: false });
   const [cfNum, setCfNum] = useState({ series: "", genre: "F" });
   const [proposal, setProposal] = useState<CodeProposal | null>(null);
   const [proposalError, setProposalError] = useState("");
@@ -77,7 +78,14 @@ export function ProductNew() {
   function numberingPayload() {
     const makerId = head.makerId ? Number(head.makerId) : undefined;
     return scheme === "PL"
-      ? { scheme, makerId, mode: plNum.mode, baseCode: plNum.mode === "NEW_SERIES" ? null : plNum.baseCode, mount: plNum.mount, color: plNum.color.toUpperCase() }
+      ? {
+          scheme,
+          makerId,
+          mode: plNum.mode,
+          baseCode: plNum.mode === "NEW_SERIES" ? null : plNum.baseCode,
+          ...(plNum.otherSheet ? { otherSheet: true } : { mount: plNum.mount }),
+          color: plNum.color.toUpperCase(),
+        }
       : { scheme, makerId, series: cfNum.series.toUpperCase(), genre: cfNum.genre };
   }
 
@@ -105,7 +113,9 @@ export function ProductNew() {
   // 型番を決める項目は、商品の項目としても保存する(台帳の同じ列)
   function codeFieldsPayload(): Record<string, unknown> {
     return scheme === "PL"
-      ? { colorCode: plNum.color.trim().toUpperCase() || null, genreCode: plNum.mount }
+      ? plNum.otherSheet
+        ? { colorCode: plNum.color.trim().toUpperCase() || null, otherSheet: true }
+        : { colorCode: plNum.color.trim().toUpperCase() || null, genreCode: plNum.mount }
       : { seriesCode: cfNum.series.trim().toUpperCase() || null, genreCode: cfNum.genre };
   }
 
@@ -177,7 +187,7 @@ export function ProductNew() {
     const product = await api<Product>(`/api/products/${created.id}`);
     const v1 = product.variations.find((v) => v.isRepresentative) ?? product.variations[0];
     if (!v1) return;
-    const body = toPayload(rowFields, { ...row, installEdw: row.installEdw || plNum.mount });
+    const body = toPayload(rowFields, { ...row, installEdw: row.installEdw || (plNum.otherSheet ? "" : plNum.mount) });
     if (body.skuCode == null) delete body.skuCode;
     body.stockQty = 0;
     body.imageName = rowImages.MAIN1?.trim() || null;
@@ -232,20 +242,37 @@ export function ProductNew() {
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label>一覧</label>
+                  <label className="checkbox-filter">
+                    <input
+                      type="checkbox"
+                      checked={plNum.otherSheet}
+                      onChange={(e) => setPlNum({ ...plNum, otherSheet: e.target.checked })}
+                    />
+                    その他別管理一覧FS の商品（型番 OPAW-0010-BK）
+                  </label>
+                </div>
                 {plNum.mode !== "NEW_SERIES" && (
                   <div>
                     <label>元にする型番（同じシリーズ）*</label>
-                    <input value={plNum.baseCode} placeholder="例: OD-0080D-CL" onChange={(e) => setPlNum({ ...plNum, baseCode: e.target.value })} />
+                    <input
+                      value={plNum.baseCode}
+                      placeholder={plNum.otherSheet ? "例: OPAW-0010-BK" : "例: OD-0080D-CL"}
+                      onChange={(e) => setPlNum({ ...plNum, baseCode: e.target.value })}
+                    />
                   </div>
                 )}
-                <div>
-                  <label>取付方法</label>
-                  <select value={plNum.mount} onChange={(e) => setPlNum({ ...plNum, mount: e.target.value })}>
-                    {PL_MOUNT_OPTIONS.map((m) => (
-                      <option key={m.value} value={m.value}>{m.label}</option>
-                    ))}
-                  </select>
-                </div>
+                {!plNum.otherSheet && (
+                  <div>
+                    <label>取付方法</label>
+                    <select value={plNum.mount} onChange={(e) => setPlNum({ ...plNum, mount: e.target.value })}>
+                      {PL_MOUNT_OPTIONS.map((m) => (
+                        <option key={m.value} value={m.value}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label>型番用カラー *</label>
                   <input value={plNum.color} list="master-colorCode-num" placeholder="例: WH" onChange={(e) => setPlNum({ ...plNum, color: e.target.value })} />
@@ -301,7 +328,7 @@ export function ProductNew() {
             </div>
             <div className="muted">
               {manualCode
-                ? "入れた型番で登録します（使われている型番は登録できません）"
+                ? "入れた型番で登録します（使われている型番・番号の抜け・欠番の再利用は登録できません。台帳の形でない型番は管理者だけ）"
                 : proposalError
                   ? <span className="error-text">{proposalError}</span>
                   : proposal
