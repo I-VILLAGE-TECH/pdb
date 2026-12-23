@@ -18,6 +18,7 @@ import { FieldGrid } from "../components/FieldGrid";
 import { RowEditor } from "../components/RowEditor";
 import { FAN_FIELDS, LIGHTING_FIELDS, PRODUCT_SECTIONS, fieldsOf, toPayload, toState, type FormState } from "../lib/productFields";
 import { AUTO_NOTE, applyCfAuto, cfAutoKeys } from "../lib/priceAuto";
+import { productListUrl } from "../lib/listReturn";
 
 const IMAGE_TYPE_OPTIONS: Array<[string, string]> = [
   ["MAIN", "メイン画像"],
@@ -139,7 +140,7 @@ export function ProductDetail() {
   async function remove() {
     if (!confirm("この商品を削除（非表示）にしますか？")) return;
     await api(`/api/products/${id}`, { method: "DELETE" });
-    navigate("/products");
+    navigate(productListUrl());
   }
 
   // ---- バリエーション(台帳の行) ----
@@ -284,7 +285,7 @@ export function ProductDetail() {
   return (
     <div>
       <div className="toolbar">
-        <Link to="/products">← 商品一覧</Link>
+        <Link to={productListUrl()}>← 商品一覧</Link>
         <h2 style={{ margin: 0 }}>
           {product.productCode}
           <span className="muted" style={{ fontSize: 14, marginLeft: 12 }}>

@@ -354,6 +354,45 @@ a:hover {
   white-space: nowrap;
 }
 
+/* 商品一覧: 表の中で縦にもスクロールし、項目名と絞り込みの行を上に固定する(要望 No.11) */
+.product-table-scroll {
+  overflow: auto;
+  max-height: calc(100vh - 260px);
+  min-height: 240px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.product-table-scroll > table {
+  overflow: visible;
+  border: none;
+  border-radius: 0;
+  /* collapse だと罫線が固定した見出しと一緒に動かず、隙間から下の行が透けるため separate にする */
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.product-table-scroll > table > thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.product-table-scroll > table > thead th {
+  background: #f8fafc;
+}
+
+/* 商品一覧: 表の上の横スクロールバー(要望 No.12) */
+.top-scrollbar {
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 14px;
+  margin-bottom: 2px;
+}
+
+/* ページャーを表の上にも出す(要望 No.14)。上のものは下に余白 */
+.pagination-top .pagination {
+  margin-top: 0;
+  margin-bottom: 8px;
+}
+
 .date-filter {
   display: inline-flex;
   align-items: center;
@@ -769,6 +808,10 @@ button .spinner {
 }
 
 .column-panel-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
