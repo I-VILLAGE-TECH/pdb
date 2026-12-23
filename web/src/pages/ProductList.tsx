@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   api,
   CATEGORY_LABEL,
@@ -17,6 +17,44 @@ import { clearMarks, getMarks, setMarksBulk, toggleMark } from "../lib/marks";
 import { DateRangeFilter, MultiFilter, RangeFilter, TextFilter, type FilterOption } from "../components/filters";
 import { LoadingArea, Spinner, useLoading } from "../components/Loading";
 import { CsvExportBar, CsvExportSettings, useCsvExport } from "./CsvExport";
+import { saveProductListUrl } from "../lib/listReturn";
+
+// 表の上に置く横スクロールバー(要望 No.12)。表の横スクロールと連動する。横にはみ出さないときは出さない
+function TopScrollbar({ target }: { target: React.RefObject<HTMLDivElement | null> }) {
+  const barRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ scroll: 0, client: 0 });
+  useEffect(() => {
+    const el = target.current;
+    if (!el) return;
+    const update = () => setSize((s) => (s.scroll === el.scrollWidth && s.client === el.clientWidth ? s : { scroll: el.scrollWidth, client: el.clientWidth }));
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    const table = el.querySelector("table");
+    if (table) ro.observe(table);
+    const onScroll = () => {
+      if (barRef.current && barRef.current.scrollLeft !== el.scrollLeft) barRef.current.scrollLeft = el.scrollLeft;
+    };
+    el.addEventListener("scroll", onScroll);
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", onScroll);
+    };
+  });
+  if (size.scroll <= size.client) return null;
+  return (
+    <div
+      className="top-scrollbar"
+      ref={barRef}
+      onScroll={(e) => {
+        const el = target.current;
+        if (el && el.scrollLeft !== e.currentTarget.scrollLeft) el.scrollLeft = e.currentTarget.scrollLeft;
+      }}
+    >
+      <div style={{ width: size.scroll, height: 1 }} />
+    </div>
+  );
+}
 
 // CF の状態の絞り込み(空=通常発送 は "__BLANK__"、一覧以外の文言 は "__OTHER__")
 const CF_ARRIVAL_FILTER: Record<string, string> = {
@@ -423,6 +461,12 @@ function columnsForTab(tab: TabKey): ColumnDef[] {
 export function ProductList({ fixedCategory }: ProductListProps) {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
+  // 商品詳細などから「商品一覧」で戻ったとき、絞り込み・並び・ページを戻せるよう URL を覚える(要望 No.15)
+  const location = useLocation();
+  useEffect(() => {
+    saveProductListUrl(`${location.pathname}${location.search}`);
+  }, [location.pathname, location.search]);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Paged<Product> | null>(null);
   const [error, setError] = useState("");
   const [marks, setMarks] = useState<Set<string>>(() => (user ? getMarks(user.id) : new Set()));
@@ -570,6 +614,12 @@ export function ProductList({ fixedCategory }: ProductListProps) {
     const insertIdx = keys.indexOf(targetKey) + (fromIdx < toIdx ? 1 : 0);
     keys.splice(insertIdx, 0, from);
     saveKeys(keys);
+  }
+
+  // 表示項目をまとめて切り替える(要望 No.13)。keys を全部表示 / 全部外す。表示中の列の並びは保つ
+  function setColumnsShown(keys: string[], shown: boolean) {
+    const target = new Set(keys);
+    saveKeys(shown ? [...currentKeys, ...keys.filter((k) => !visibleSet.has(k))] : currentKeys.filter((k) => !target.has(k)));
   }
 
   function resetColumns() {
@@ -816,6 +866,34 @@ export function ProductList({ fixedCategory }: ProductListProps) {
   }
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.perPage)) : 1;
+  // ページャー。表の上と下の両方に出す(要望 No.14)
+  const pager = data && (
+        <div className="pagination">
+          <button
+            disabled={page <= 1}
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.set("page", String(page - 1));
+              setParams(next);
+            }}
+          >
+            前へ
+          </button>
+          <span>
+            {page} / {totalPages} ページ（全 {data.total.toLocaleString()} 件）
+          </span>
+          <button
+            disabled={page >= totalPages}
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.set("page", String(page + 1));
+              setParams(next);
+            }}
+          >
+            次へ
+          </button>
+        </div>
+  );
   const colCount = 2 + visibleCols.length + (exportMode ? 1 : 0);
   const pageCodes = data?.items.map((p) => p.productCode) ?? [];
   const hasColFilters = Object.keys(colFilters).length > 0;
@@ -912,12 +990,26 @@ export function ProductList({ fixedCategory }: ProductListProps) {
                 <div className="muted" style={{ marginBottom: 6 }}>
                   ★・商品コードは常に表示。列の並び替えは列ヘッダーをドラッグ
                 </div>
+                <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                  <button onClick={() => setColumnsShown(available.map((c) => c.key), true)}>すべて表示</button>
+                  <button onClick={() => setColumnsShown(available.map((c) => c.key), false)}>すべて外す</button>
+                </div>
                 {COLUMN_GROUPS.map((g) => {
                   const cols = available.filter((c) => c.group === g);
                   if (cols.length === 0) return null;
                   return (
                     <div key={g}>
-                      <div className="column-panel-group">{g}</div>
+                      <label className="column-panel-group" title="このグループの項目をまとめて表示 / 外す">
+                        <input
+                          type="checkbox"
+                          checked={cols.every((c) => visibleSet.has(c.key))}
+                          ref={(el) => {
+                            if (el) el.indeterminate = cols.some((c) => visibleSet.has(c.key)) && !cols.every((c) => visibleSet.has(c.key));
+                          }}
+                          onChange={(e) => setColumnsShown(cols.map((c) => c.key), e.target.checked)}
+                        />
+                        {g}
+                      </label>
                       {cols.map((c) => (
                         <label key={c.key} className="column-panel-item">
                           <input
@@ -962,8 +1054,11 @@ export function ProductList({ fixedCategory }: ProductListProps) {
 
       {error && <div className="error">{error}</div>}
 
+      <div className="pagination-top">{pager}</div>
       <LoadingArea loading={loading} since={since} hasData={!!data} message="商品一覧を読み込んでいます">
-      <div className="table-scroll">
+      <TopScrollbar target={tableScrollRef} />
+      {/* 表の中で縦にもスクロールし、項目名(と絞り込みの行)を上に固定する(要望 No.11) */}
+      <div className="table-scroll product-table-scroll" ref={tableScrollRef}>
       <table className="table-nowrap">
         <thead>
           <tr>
@@ -1152,33 +1247,7 @@ export function ProductList({ fixedCategory }: ProductListProps) {
       </div>
       </LoadingArea>
 
-      {data && (
-        <div className="pagination">
-          <button
-            disabled={page <= 1}
-            onClick={() => {
-              const next = new URLSearchParams(params);
-              next.set("page", String(page - 1));
-              setParams(next);
-            }}
-          >
-            前へ
-          </button>
-          <span>
-            {page} / {totalPages} ページ（全 {data.total.toLocaleString()} 件）
-          </span>
-          <button
-            disabled={page >= totalPages}
-            onClick={() => {
-              const next = new URLSearchParams(params);
-              next.set("page", String(page + 1));
-              setParams(next);
-            }}
-          >
-            次へ
-          </button>
-        </div>
-      )}
+      {pager}
 
       {exportMode && (
         <CsvExportBar

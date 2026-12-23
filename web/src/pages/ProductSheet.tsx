@@ -12,6 +12,7 @@ import {
   type Product,
 } from "../lib/api";
 import { LoadingArea, useLoading } from "../components/Loading";
+import { productListUrl } from "../lib/listReturn";
 
 // グリッド行（編集値はすべて文字列で保持し、保存時に型変換）
 type SheetRow = {
@@ -332,7 +333,7 @@ export function ProductSheet() {
           {saving ? "保存中…" : `保存（${dirtyIds.size} 行）`}
         </button>
         <span style={{ marginLeft: "auto" }}>
-          <Link to="/products">一覧表示へ</Link>
+          <Link to={productListUrl()}>一覧表示へ</Link>
         </span>
       </div>
 
