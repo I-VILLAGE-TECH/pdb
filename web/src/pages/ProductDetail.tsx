@@ -17,6 +17,7 @@ import { Modal } from "../components/filters";
 import { FieldGrid } from "../components/FieldGrid";
 import { RowEditor } from "../components/RowEditor";
 import { FAN_FIELDS, LIGHTING_FIELDS, PRODUCT_SECTIONS, fieldsOf, toPayload, toState, type FormState } from "../lib/productFields";
+import { AUTO_NOTE, applyCfAuto, cfAutoKeys } from "../lib/priceAuto";
 
 const IMAGE_TYPE_OPTIONS: Array<[string, string]> = [
   ["MAIN", "メイン画像"],
@@ -369,9 +370,9 @@ export function ProductDetail() {
           <FieldGrid
             fields={section.fields.filter((f) => !(isCf && f.key === "statusNote"))}
             state={fState}
-            onChange={(k, v) => setForm((s) => ({ ...s, [k]: v }))}
-            readOnly={editing ? lockedProduct : allKeys(section.fields)}
-            readOnlyNote={editing ? PARENT_NOTE : undefined}
+            onChange={(k, v) => setForm((s) => (isPl ? { ...s, [k]: v } : applyCfAuto({ ...s, [k]: v })))}
+            readOnly={editing ? (isPl ? lockedProduct : cfAutoKeys(form)) : allKeys(section.fields)}
+            readOnlyNote={editing ? (isPl ? PARENT_NOTE : AUTO_NOTE) : undefined}
             idPrefix="p"
           />
           {section.title === "価格" && editing && (

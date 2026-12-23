@@ -43,7 +43,8 @@ echo "== 出力(取込のまま)"
 export_to "$DIR/before"
 
 echo "== API サーバーを起動(:$PORT)"
-(cd "$ROOT/server" && DATABASE_URL="$RT_URL" PORT="$PORT" UPLOADS_DIR="$DIR/uploads" exec npx tsx src/index.ts >"$DIR/server.log" 2>&1) &
+# 元の商品の型番を変えてから同じ型番で登録し直すため、手で入れた型番の確かめ(欠番の再利用など)は飛ばす
+(cd "$ROOT/server" && DATABASE_URL="$RT_URL" PORT="$PORT" UPLOADS_DIR="$DIR/uploads" ROUNDTRIP_SKIP_CODE_CHECK=1 exec npx tsx src/index.ts >"$DIR/server.log" 2>&1) &
 SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true; pkill -f "PORT=$PORT" 2>/dev/null || true' EXIT
 for _ in $(seq 1 60); do curl -sf "http://localhost:$PORT/healthz" >/dev/null && break; sleep 1; done

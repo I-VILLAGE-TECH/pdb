@@ -14,6 +14,7 @@ import {
   type FormState,
 } from "../lib/productFields";
 import { FieldGrid } from "./FieldGrid";
+import { AUTO_NOTE, applyPlRowAuto, plRowAutoKeys } from "../lib/priceAuto";
 import { Modal } from "./filters";
 
 type Props = {
@@ -60,7 +61,8 @@ export function RowEditor({ productId, productCode, isPl, variation, nextNo, def
     }
   }
 
-  const set = (key: string, value: string | boolean) => setState((s) => ({ ...s, [key]: value }));
+  // PL は率・定価などを入れると価格を計算して出す(保存のときはサーバーが計算し直す)
+  const set = (key: string, value: string | boolean) => setState((s) => (isPl ? applyPlRowAuto({ ...s, [key]: value }) : { ...s, [key]: value }));
   const title = variation ? `${isPl ? "台帳の行" : "バリエーション"}の編集（${variation.skuCode}）` : `${isPl ? "台帳の行" : "バリエーション"}の追加（${productCode} 枝番 ${no}）`;
 
   return (
@@ -72,7 +74,7 @@ export function RowEditor({ productId, productCode, isPl, variation, nextNo, def
             {PL_ROW_SECTIONS.map((section) => (
               <div key={section.title} style={{ marginBottom: 12 }}>
                 <h4 style={{ margin: "8px 0" }}>{section.title}</h4>
-                <FieldGrid fields={section.fields} state={state} onChange={set} idPrefix="row" />
+                <FieldGrid fields={section.fields} state={state} onChange={set} readOnly={plRowAutoKeys(state)} readOnlyNote={AUTO_NOTE} idPrefix="row" />
               </div>
             ))}
             <h4 style={{ margin: "8px 0" }}>行ごとの画像（ファイル名）</h4>

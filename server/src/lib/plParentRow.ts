@@ -10,7 +10,7 @@ type Row = Pick<
   | "colorCategory" | "comment" | "detail" | "functionDetail1" | "functionDetail2" | "functionDetail3" | "functionDetail4" | "functionDetail5"
   | "bulbKind2" | "bulbType" | "initialBulbType" | "bulbColor" | "bulbBase" | "mainBulbCount" | "bulbReplacement" | "brightnessLm"
   | "colorTempLow" | "colorTempHigh" | "raValue" | "dimming" | "stepSwitching" | "installEdw" | "rowInstallType" | "inclinedCeiling"
-  | "cordLengthMm" | "shape" | "warrantyFlag"
+  | "cordLengthMm" | "shape" | "warrantyFlag" | "cost" | "sellingPrice" | "price"
 >;
 
 // 取込と同じ文字・数値の変換(excelExtract.ts の s / rawS / numInt / flag)
@@ -39,6 +39,9 @@ const RULES: Rule[] = [
   { from: ["itemType"], apply: (r, o) => (o.product.category = CATEGORY[s(r.itemType) ?? "PL"] ?? "OTHER") }, // G 商品種別
   { from: ["listPriceExTax"], apply: (r, o) => (o.product.listPriceExTax = numInt(r.listPriceExTax)) }, // AB
   { from: ["listPriceInTax"], apply: (r, o) => (o.product.listPriceInTax = numInt(r.listPriceInTax)) }, // AC
+  { from: ["cost"], apply: (r, o) => (o.product.cost = r.cost) }, // AA 仕入値(税抜)
+  { from: ["sellingPrice"], apply: (r, o) => (o.product.sellingPrice = r.sellingPrice) }, // AD 販売価格(税込)
+  { from: ["price"], apply: (r, o) => (o.product.totalPrice = r.price) }, // AW 合計販売価格
   { from: ["widthMm"], apply: (r, o) => (o.product.widthMm = numInt(r.widthMm)) }, // AY
   { from: ["depthMm"], apply: (r, o) => (o.product.depthMm = numInt(r.depthMm)) }, // AZ
   { from: ["heightMm"], apply: (r, o) => (o.product.heightMm = numInt(r.heightMm)) }, // BA
