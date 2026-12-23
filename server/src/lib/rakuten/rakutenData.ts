@@ -6,6 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../prisma.js";
 import { cfLedgerInclude, cfLedgerRow, plLedgerInclude, plLedgerRows } from "../ledgerRowFromColumns.js";
 import type { RakutenCtx, Row } from "./rakutenCsv.js";
+import { getRakutenImageNaming, loadRakutenItemImageRows } from "./rakutenItemImages.js";
 
 export type RakutenBook = "CF" | "PL";
 
@@ -74,7 +75,9 @@ export async function loadRakutenCtx(): Promise<RakutenCtx & { skuCount: number 
     images
       .filter((i) => i.book === b && i.fileName !== "")
       .map((i) => [i.no ?? "", i.fileName, i.folder1 ?? "", i.folder2 ?? "", i.renamedName ?? "", i.path ?? ""]);
-  return { skuRows, imgCf: img("CF"), imgPl: img("PL"), warnings: [], skuCount: skuRows.length };
+  // 楽天の画像の新しい名前は、切り替えたあとだけ使う
+  const itemImg = (await getRakutenImageNaming()) === "item" ? await loadRakutenItemImageRows() : undefined;
+  return { skuRows, imgCf: img("CF"), imgPl: img("PL"), itemImg, warnings: [], skuCount: skuRows.length };
 }
 
 /** CSV の新規登録で追記された SKU を保存する(ctx.skuRows のうち読み込み後に増えた行) */

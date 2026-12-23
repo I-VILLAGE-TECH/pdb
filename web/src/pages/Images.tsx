@@ -239,6 +239,8 @@ function OutputPanel() {
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
   const [includeDiscontinued, setIncludeDiscontinued] = useState(false);
+  const [includeRegistered, setIncludeRegistered] = useState(false);
+  const isRakutenItem = kind === "rakuten_item_cf" || kind === "rakuten_item_pl";
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState<"" | "preview" | "download">("");
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -260,6 +262,7 @@ function OutputPanel() {
       ...(updatedFrom && { updatedFrom }),
       ...(updatedTo && { updatedTo }),
       ...((kind === "fs_cf" || kind === "list_cf") && includeDiscontinued && { includeDiscontinued: true }),
+      ...(isRakutenItem && includeRegistered && { includeRegistered: true }),
     };
   }
 
@@ -367,6 +370,12 @@ function OutputPanel() {
             生産終了品も含める
           </label>
         )}
+        {isRakutenItem && (
+          <label className="checkbox-filter">
+            <input type="checkbox" checked={includeRegistered} onChange={(e) => setIncludeRegistered(e.target.checked)} />
+            出した(登録済みの)画像も出し直す
+          </label>
+        )}
       </div>
       <div className="toolbar" style={{ marginBottom: 0 }}>
         <button type="button" disabled={!!busy} onClick={runPreview}>
@@ -412,6 +421,86 @@ function OutputPanel() {
                 </tbody>
               </table>
             </details>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type RakutenNaming = {
+  mode: "legacy" | "item";
+  folderLimit: number;
+  folders: Array<{ book: string; folder: string; count: number }>;
+};
+
+// 楽天の画像の名前の切り替え。先に「商品ごとの名前」の画像を楽天に上げてから切り替えると、楽天の CSV・説明文の画像が新しい名前になる
+function RakutenNamingPanel() {
+  const { user } = useAuth();
+  const [data, setData] = useState<RakutenNaming | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<RakutenNaming>("/api/images/rakuten-naming").then(setData).catch((e) => setError(String(e)));
+  }, []);
+  async function change(mode: RakutenNaming["mode"]) {
+    const message =
+      mode === "item"
+        ? "楽天の CSV・説明文の画像を「商品ごとの名前」に切り替えます。\n新しい名前の画像を楽天(R-Cabinet)に上げ終えていますか？"
+        : "楽天の CSV・説明文の画像を、今の通し番号に戻します。よろしいですか？";
+    if (!window.confirm(message)) return;
+    setBusy(true);
+    setError("");
+    try {
+      setData(await api<RakutenNaming>("/api/images/rakuten-naming", { method: "PUT", body: JSON.stringify({ mode }) }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!data) return error ? <div className="panel error">{error}</div> : null;
+  const total = (book: string) => data.folders.filter((f) => f.book === book).reduce((n, f) => n + f.count, 0);
+  return (
+    <div className="panel">
+      <h3 style={{ marginTop: 0 }}>楽天の画像の名前</h3>
+      {error && <div className="error">{error}</div>}
+      <p style={{ marginTop: 0 }}>
+        今の設定: <b>{data.mode === "item" ? "商品ごとの名前(切り替え済み)" : "通し番号(切り替え前)"}</b>
+      </p>
+      <p className="muted">
+        「楽天 商品画像(商品ごとの名前)」で出した画像は、{"{商品管理番号}"}.jpg・{"{商品管理番号}"}_1.jpg … の名前で、
+        cf_img_v2・pl_img_v2 の下のメーカー別のフォルダ(1 フォルダ {data.folderLimit.toLocaleString()} 枚まで)に入ります。
+        今の通し番号のフォルダとは別なので、上げても今の画像は上書きされません。
+        画像を楽天に上げ終えてから切り替えると、楽天の CSV・説明文の画像が新しい名前になります(新しい名前の無い画像は通し番号のまま)。
+        画像が多いため、ZIP はメーカーで絞って出すのがおすすめです。
+      </p>
+      <div>
+        登録済み: CF <b>{total("CF").toLocaleString()}</b> 枚 ／ PL <b>{total("PL").toLocaleString()}</b> 枚 ／ フォルダ{" "}
+        <b>{data.folders.length}</b>
+      </div>
+      {data.folders.length > 0 && (
+        <details style={{ marginTop: 6 }}>
+          <summary className="muted">フォルダごとの枚数</summary>
+          <ul className="muted" style={{ maxHeight: 240, overflowY: "auto" }}>
+            {data.folders.map((f) => (
+              <li key={f.folder}>
+                {f.folder}: {f.count.toLocaleString()} 枚
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {user?.role === "ADMIN" && (
+        <div className="toolbar" style={{ marginTop: 10, marginBottom: 0 }}>
+          {data.mode === "legacy" ? (
+            <button type="button" className="primary" disabled={busy} onClick={() => change("item")}>
+              商品ごとの名前に切り替える
+            </button>
+          ) : (
+            <button type="button" disabled={busy} onClick={() => change("legacy")}>
+              通し番号に戻す
+            </button>
           )}
         </div>
       )}
@@ -467,6 +556,7 @@ export function Images() {
       </div>
       {user?.role === "ADMIN" && <UploadPanel onDone={load} />}
       <OutputPanel />
+      <RakutenNamingPanel />
     </div>
   );
 }

@@ -983,6 +983,34 @@ model RakutenImage {
   @@map("rakuten_images")
 }
 
+// 楽天の画像の新しい名前(Yahoo と同じく商品ごとの名前)。lib/rakuten/rakutenItemImages.ts
+// 商品(楽天の商品管理番号)ごと・元画像ごとに 1 行。画像を ZIP で出したときに登録する。
+// 楽天の CSV が使うのは、切り替え(app_settings の rakutenImageNaming = "item")のあと。それまでは rakuten_images の通し番号を使う
+model RakutenItemImage {
+  id          Int      @id @default(autoincrement())
+  book        String // CF / PL
+  itemCode    String   @map("item_code") // 楽天の商品管理番号(小文字)
+  fileName    String   @map("file_name") // 元画像の名前
+  seq         Int // 商品の中の番号。0 = {商品管理番号}.jpg、1 から = {商品管理番号}_1.jpg …
+  folder      String // 置き場所(例: pl_img_v2/od1)。メーカー別・2,000 枚ごと
+  renamedName String   @map("renamed_name") // 楽天でのファイル名
+  path        String   @unique // folder/renamedName
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([book, itemCode, fileName])
+  @@index([book, folder])
+  @@map("rakuten_item_images")
+}
+
+// アプリ全体の設定(ユーザーごとの画面設定は user_settings)
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("app_settings")
+}
+
 // Amazon の ASIN 一覧(CF ブックの「Amazon(IV-ASIN)」「Amazon(SD-ASIN)」シート)。出品者SKU で Amazon 出品ファイルから参照する。
 // CF の取込でシートの内容に入れ替える。同じ SKU が複数行あれば最後の行を持ち、duplicated を立てる(出力は中止になる)
 model AmazonAsin {

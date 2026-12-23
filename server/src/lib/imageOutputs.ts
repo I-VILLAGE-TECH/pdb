@@ -7,10 +7,13 @@
 //   別々の ZIP にする。ZIP はそのままストアクリエイターにアップロードするため、フォルダも結果ファイル(_result.txt)も入れない
 // - rakuten_cf / rakuten_pl: 楽天スプレッドシートの［画像リネーム］(lib/rakuten/rakutenImages.ts)。画像管理に無い画像だけを連番で出力し、
 //   ダウンロード時に画像管理へ登録する
+// - rakuten_item_cf / rakuten_item_pl: 楽天の新しい名前(商品ごと。lib/rakuten/rakutenItemImages.ts)。新しい名前の無い画像だけを出し、
+//   ダウンロード時に登録する。切り替えたあとは今の通し番号(rakuten_cf / rakuten_pl)は出さない
 // 対象は現行と同じく「商品登録フラグ○」の商品。現行の「選択範囲」の代わりに画面の絞り込み(商品コード・メーカー等)を使う
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { planRakutenImages } from "./rakuten/rakutenImages.js";
+import { getRakutenImageNaming, planRakutenItemImages } from "./rakuten/rakutenItemImages.js";
 import { planYahooPlImages } from "./yahoo/yahooPlImages.js";
 
 export const IMAGE_OUTPUT_KINDS = {
@@ -20,8 +23,10 @@ export const IMAGE_OUTPUT_KINDS = {
   fs_pl: { label: "futureshop 商品画像(PL)", book: "PL" },
   yahoo_pl: { label: "Yahoo 商品画像(PL・img)", book: "PL", zipPrefix: "img_", uploadAsIs: true },
   yahoo_pl_lib: { label: "Yahoo 追加画像(PL・lib)", book: "PL", zipPrefix: "lib_", uploadAsIs: true },
-  rakuten_cf: { label: "楽天 商品画像(CF)", book: "CF" },
-  rakuten_pl: { label: "楽天 商品画像(PL)", book: "PL" },
+  rakuten_cf: { label: "楽天 商品画像(CF・通し番号)", book: "CF" },
+  rakuten_pl: { label: "楽天 商品画像(PL・通し番号)", book: "PL" },
+  rakuten_item_cf: { label: "楽天 商品画像(CF・商品ごとの名前)", book: "CF" },
+  rakuten_item_pl: { label: "楽天 商品画像(PL・商品ごとの名前)", book: "PL" },
 } as const;
 export type ImageOutputKind = keyof typeof IMAGE_OUTPUT_KINDS;
 
@@ -32,6 +37,7 @@ export type ImageOutputFilter = {
   updatedFrom?: string;
   updatedTo?: string;
   includeDiscontinued?: boolean; // 生産終了品も出力する(現行の「生産終了データを削除更新しますか？」ではい。fs_cf・list_cf のみ)
+  includeRegistered?: boolean; // 楽天の商品ごとの名前: 登録済みの画像も出し直す(rakuten_item_cf・rakuten_item_pl のみ)
 };
 
 export type PlannedEntry = { path: string; source: string; resize?: { width: number; height: number } };
@@ -104,7 +110,13 @@ export async function planImageOutput(
   f: ImageOutputFilter,
   storedNames: Set<string>
 ): Promise<ImageOutputPlan> {
+  if (kind === "rakuten_item_cf" || kind === "rakuten_item_pl") {
+    return planRakutenItemImages(kind === "rakuten_item_cf" ? "CF" : "PL", imageFilterWhere(f), storedNames, f.includeRegistered);
+  }
   if (kind === "rakuten_cf" || kind === "rakuten_pl") {
+    if ((await getRakutenImageNaming()) === "item") {
+      throw Object.assign(new Error("楽天の画像は商品ごとの名前に切り替え済みです。「楽天 商品画像(商品ごとの名前)」を使ってください"), { status: 400 });
+    }
     return planRakutenImages(kind === "rakuten_cf" ? "CF" : "PL", imageFilterWhere(f), storedNames);
   }
   if (kind === "yahoo_pl" || kind === "yahoo_pl_lib") {
