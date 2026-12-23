@@ -414,16 +414,24 @@ type MakerNotationSource = { makerCode: string; nameJp: string; nameEn: string |
 
 // 出力用の表記(Setメーカー名(lRow, iClass) 相当)。メーカーマスタの値を使う。
 // makerCellName: シートのメーカー列(INPUT_COLメーカー)の値。EE(その他メーカー)の表記に使う
-export function cfMakerNotation(maker: MakerNotationSource, iClass: number, makerCellName?: string | null): string {
-  if (!maker) return "";
+// メーカーに CF 用の表記が登録されていない(cf_notations が空)ときは null(現行 VBA はここで Stop。
+// #48続き 12/15 回答で「出力を止める」)。登録済みのメーカーで空欄の区分は空文字(マスタ管理の画面の説明どおり)
+export function cfMakerNotationOrNull(maker: MakerNotationSource, iClass: number, makerCellName?: string | null): string | null {
+  if (!maker) return null;
   if (maker.makerCode === "EE") {
     const cell = makerCellName ?? "";
     if (iClass === 2 || iClass === 8) return cell;
     if (iClass === 16) return `${cell},`;
   }
+  if (maker.cfNotations == null) return null;
   if (iClass === 1) return maker.nameJp;
   if (iClass === 6) return maker.nameEn ?? "";
-  const notations = (maker.cfNotations ?? {}) as Record<string, unknown>;
+  const notations = maker.cfNotations as Record<string, unknown>;
   const v = notations[String(iClass)];
   return typeof v === "string" ? v : "";
+}
+
+// 表記が無いときは空文字(画面の一覧など、出力を止めない用途)
+export function cfMakerNotation(maker: MakerNotationSource, iClass: number, makerCellName?: string | null): string {
+  return cfMakerNotationOrNull(maker, iClass, makerCellName) ?? "";
 }
