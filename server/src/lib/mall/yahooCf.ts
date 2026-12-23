@@ -640,9 +640,9 @@ function setSpCode(p: ProductFull): string {
   if (raw === "O") return "";
   const list = Number(raw || p.listPriceInTax || 0);
   const ratio = (p.sellingPrice ?? 0) / list;
-  // 現行の出力は末尾に半角スペースが付いている(出力シートのセル書式由来と思われる。再現)
-  if (ratio <= 0.5) return "1000000680 ";
-  if (ratio <= 0.8) return "1000000691 ";
+  // 現行の出力は末尾に半角スペースが付くが、付けない(#30続き 佐藤様回答「削除で問題ない」)
+  if (ratio <= 0.5) return "1000000680";
+  if (ratio <= 0.8) return "1000000691";
   return "";
 }
 
