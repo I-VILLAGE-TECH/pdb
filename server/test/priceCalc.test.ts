@@ -26,8 +26,8 @@ describe("parseCfPriceFormulas(台帳の式の読み取り)", () => {
     const set = parseCfPriceFormulas({ ao, ar: "AR23+AR47", at: "AT23+AT47", av: "AV23+AV47" });
     expect(set).toMatchObject({ priceMode: "MANUAL", costRate: null, channelPriceMode: null });
   });
-  it("定価(税込)を手で入れている商品は、すべて手入力", () => {
-    expect(parseCfPriceFormulas({ ao: undefined, ar: "ROUND((AN5*0.36),0)", at: "ROUND((AN5*0.47)+3000,0)" }).priceMode).toBe("MANUAL");
+  it("定価(税込)を手で入れている商品は手入力。Amazon の決め方は読む", () => {
+    expect(parseCfPriceFormulas({ ao: undefined, ar: "ROUND((AN5*0.36),0)", at: "ROUND((AN5*0.47)+3000,0)", av: "ROUND(AU5/9*10,0)" })).toMatchObject({ priceMode: "MANUAL", channelPriceMode: "DIVIDE" });
   });
 });
 
@@ -71,8 +71,12 @@ describe("calcCf", () => {
   });
   it("定価販売・手入力", () => {
     expect(calcCf({ ...base, priceMode: "LIST", channelPriceMode: "SAME" })).toMatchObject({ sellingPriceExTax: 100000, sellingPrice: 110000, amazonPrice: 110000 });
-    expect(calcCf({ ...base, priceMode: "MANUAL" })).toEqual({});
+    expect(calcCf({ ...base, priceMode: "MANUAL" })).toEqual({}); // 販売価格が無いので Amazon も計算しない
     expect(calcCf({ ...base, priceMode: null })).toEqual({});
+  });
+  it("手入力の商品でも、Amazon・DeNA は手で入れた販売価格から計算する", () => {
+    expect(calcCf({ ...base, priceMode: "MANUAL", sellingPrice: 55495 })).toEqual({ amazonPrice: 61661, denaPrice: 59672 });
+    expect(calcCf({ ...base, priceMode: "MANUAL", sellingPrice: 55495, channelPriceMode: null })).toEqual({});
   });
   it("仕入率が空なら仕入値は計算しない", () => {
     const r = calcCf({ ...base, priceMode: "DISCOUNT", costRate: null });

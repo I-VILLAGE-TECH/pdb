@@ -32,6 +32,7 @@ export type CfPriceInput = {
   priceAddon: number | null; // 加算額(値引き販売)
   processingFee: number | null; // 加工費(率を掛けない額)
   channelPriceMode: ChannelPriceMode | null; // Amazon・DeNA。null なら手入力
+  sellingPrice?: number | null; // AU 販売価格(税込)。手入力の商品の Amazon・DeNA の計算に使う
 };
 
 export type CfPriceResult = {
@@ -48,10 +49,14 @@ export type CfPriceResult = {
 /**
  * CF の価格を計算する。計算しない(手入力の)項目は結果に入れない。
  * 仕入値・税込は定価があれば計算する。販売価格は値引き販売・定価販売のときだけ。
+ * 手入力の商品でも、Amazon・DeNA の決め方があれば、手で入れた販売価格から計算する(台帳も AV・AW は AU からの式)
  */
 export function calcCf(i: CfPriceInput): CfPriceResult {
   const out: CfPriceResult = {};
-  if (i.priceMode == null || i.priceMode === "MANUAL") return out;
+  if (i.priceMode == null || i.priceMode === "MANUAL") {
+    if (i.sellingPrice != null) Object.assign(out, channelPrices(i.sellingPrice, i.channelPriceMode));
+    return out;
+  }
   const an = i.listPriceExTax;
   if (an == null) return out;
   const fee = i.processingFee ?? 0;
@@ -67,14 +72,14 @@ export function calcCf(i: CfPriceInput): CfPriceResult {
   out.sellingPriceExTax = at;
   out.sellingPrice = inTax(at); // ROUND(AT+(AT*$AO$1),0)
   out.totalPrice = out.sellingPrice;
-  if (i.channelPriceMode === "DIVIDE") {
-    out.amazonPrice = excelRound((out.sellingPrice / 9) * 10); // ROUND(AU/9*10,0)
-    out.denaPrice = excelRound((out.sellingPrice / 9.3) * 10); // ROUND(AU/9.3*10,0)
-  } else if (i.channelPriceMode === "SAME") {
-    out.amazonPrice = out.sellingPrice; // =AU
-    out.denaPrice = out.sellingPrice;
-  }
-  return out;
+  return Object.assign(out, channelPrices(out.sellingPrice, i.channelPriceMode));
+}
+
+// Amazon(AV)・DeNA(AW)の価格。決め方が無ければ計算しない
+function channelPrices(au: number, mode: ChannelPriceMode | null): Pick<CfPriceResult, "amazonPrice" | "denaPrice"> {
+  if (mode === "DIVIDE") return { amazonPrice: excelRound((au / 9) * 10), denaPrice: excelRound((au / 9.3) * 10) }; // ROUND(AU/9*10,0)・ROUND(AU/9.3*10,0)
+  if (mode === "SAME") return { amazonPrice: au, denaPrice: au }; // =AU
+  return {};
 }
 
 // ---------------- PL(台帳の1行) ----------------
@@ -138,13 +143,17 @@ export type CfParsed = {
 
 /**
  * CF の AO(定価税込)・AR(仕入値)・AT(販売価格)・AV(Amazon)の式から、率・加算額・加工費を読み取る。
- * - AO が ROUND(AN+(AN*$AO$1),0) でなければ(定価の税込を手で入れている)、すべて手入力
+ * - AV が ROUND(AU/9*10,0) → ÷0.9。=AU → 販売価格と同じ。それ以外 → 手入力(価格の決め方が手入力でも読む)
+ * - AO が ROUND(AN+(AN*$AO$1),0) でなければ(定価の税込を手で入れている)、販売価格・仕入値は手入力
  * - AT が ROUND((AN*率)+加算…,0) / ROUND(((AN-加工費)*率)+加算…+加工費,0) → 値引き販売。=AN → 定価販売。それ以外 → 手入力
  * - AR が ROUND((AN*率),0) / ROUND(((AN-加工費)*率),0) → 仕入率。それ以外(値・部品の合計など) → 仕入値は手入力
- * - AV が ROUND(AU/9*10,0) → ÷0.9。=AU → 販売価格と同じ。それ以外 → 手入力
  */
 export function parseCfPriceFormulas(f: { ao?: string | null; ar?: string | null; at?: string | null; av?: string | null }): CfParsed {
   const out: CfParsed = { priceMode: "MANUAL", costRate: null, sellingRate: null, priceAddon: null, processingFee: null, channelPriceMode: null };
+  // Amazon・DeNA は販売価格(AU)からの式。手入力の商品でも読む
+  const av = normFormula(f.av);
+  if (av === "ROUND(AU/9*10,0)") out.channelPriceMode = "DIVIDE";
+  else if (av === "AU") out.channelPriceMode = "SAME";
   // 定価(税込)を式でなく手で入れている商品は、計算すると変わるため手入力にする
   if (normFormula(f.ao) !== "ROUND(AN+(AN*AO),0)") return out;
   const at = normFormula(f.at);
@@ -175,9 +184,6 @@ export function parseCfPriceFormulas(f: { ao?: string | null; ar?: string | null
       if (out.priceMode !== "DISCOUNT") out.processingFee = arFee;
     }
   }
-  const av = normFormula(f.av);
-  if (av === "ROUND(AU/9*10,0)") out.channelPriceMode = "DIVIDE";
-  else if (av === "AU") out.channelPriceMode = "SAME";
   return out;
 }
 

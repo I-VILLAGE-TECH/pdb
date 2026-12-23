@@ -61,7 +61,7 @@ function verifyCf(file: string) {
     t.byMode[p.priceMode] = (t.byMode[p.priceMode] ?? 0) + 1;
     if (p.costRate == null) t.byMode["仕入値は手入力"] = (t.byMode["仕入値は手入力"] ?? 0) + 1;
     if (p.channelPriceMode == null) t.byMode["Amazon・DeNA は手入力"] = (t.byMode["Amazon・DeNA は手入力"] ?? 0) + 1;
-    const res = calcCf({ ...p, listPriceExTax: num(v(r, col("AN"))) });
+    const res = calcCf({ ...p, listPriceExTax: num(v(r, col("AN"))), sellingPrice: num(v(r, col("AU"))) });
     const code = String(v(r, 15));
     for (const [key, c] of [
       ["listPriceInTax", "AO"], ["cost", "AR"], ["costInTax", "AS"], ["sellingPriceExTax", "AT"], ["sellingPrice", "AU"], ["amazonPrice", "AV"], ["denaPrice", "AW"],

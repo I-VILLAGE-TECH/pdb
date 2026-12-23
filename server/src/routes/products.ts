@@ -1062,11 +1062,15 @@ async function recalcCfPrices(tx: Tx, productId: number) {
     priceAddon: p.priceAddon,
     processingFee: p.processingFee,
     channelPriceMode: p.channelPriceMode as ChannelPriceMode | null,
+    sellingPrice: p.sellingPrice, // 手入力の商品の Amazon・DeNA
   });
   if (Object.keys(fields).length > 0) await tx.product.update({ where: { id: productId }, data: fields });
   if (amazonPrice != null) {
     const ch = await tx.channel.findUnique({ where: { code: "amazon" }, select: { id: true } });
-    if (ch) {
+    if (ch && amazonPrice === 0) {
+      // 取り込みと同じく、0 は Amazon の価格なし(販売価格 0 の部品など)
+      await tx.productChannelPrice.deleteMany({ where: { productId, channelId: ch.id } });
+    } else if (ch) {
       await tx.productChannelPrice.upsert({
         where: { productId_channelId: { productId, channelId: ch.id } },
         create: { productId, channelId: ch.id, price: amazonPrice },
@@ -1416,6 +1420,7 @@ productsRouter.put("/:id/channel-prices", async (req, res, next) => {
       if (items.length > 0) {
         await tx.productChannelPrice.createMany({ data: items.map((i) => ({ productId, channelId: idOf.get(i.channelCode)!, price: i.price })) });
       }
+      await recalcCfPrices(tx, productId); // 自動計算する Amazon の価格は、送られた値でなく計算した値にする
       return tx.productChannelPrice.findMany({ where: { productId }, include: { channel: true } });
     });
     res.json(saved);

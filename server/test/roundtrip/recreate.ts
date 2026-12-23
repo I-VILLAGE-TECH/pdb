@@ -26,7 +26,10 @@ const isPlCode = (c: string) => /^[A-Z]+-\d/.test(c);
 async function pickSamples(perGroup = 2): Promise<Sample[]> {
   const all = await prisma.product.findMany({
     where: { deletedAt: null, usedInSets: { none: {} } }, // セットの構成品になっている商品は、消すとセットの出力が変わるので除く
-    include: { _count: { select: { variations: true, setComponents: true, images: true } } },
+    include: {
+      _count: { select: { variations: true, setComponents: true, images: true } },
+      variations: { select: { priceMode: true, costRate: true, bulbPrice: true, option1Price: true, isRepresentative: true } },
+    },
     orderBy: [{ sheetRow: "asc" }, { id: "asc" }],
   });
   const groups: Array<[string, (p: (typeof all)[number]) => boolean]> = [
@@ -42,6 +45,18 @@ async function pickSamples(perGroup = 2): Promise<Sample[]> {
     ["CF 予約・入荷日あり", (p) => !isPlCode(p.productCode) && p.reserveStartAt != null],
     ["CF オープン価格", (p) => !isPlCode(p.productCode) && p.isOpenPrice],
     ["CF 登録フラグ○以外", (p) => !isPlCode(p.productCode) && p.registerFlag != null && p.registerFlag !== "○"],
+    // 価格の自動計算(lib/priceCalc.ts)の種類ごと
+    ["価格 CF 値引き販売・Amazon ÷0.9", (p) => !isPlCode(p.productCode) && p.priceMode === "DISCOUNT" && p.channelPriceMode === "DIVIDE" && p.processingFee == null],
+    ["価格 CF 手入力・Amazon ÷0.9", (p) => !isPlCode(p.productCode) && p.priceMode === "MANUAL" && p.channelPriceMode === "DIVIDE"],
+    ["価格 CF 加工費あり", (p) => !isPlCode(p.productCode) && p.priceMode === "DISCOUNT" && p.processingFee != null],
+    ["価格 CF 定価販売", (p) => !isPlCode(p.productCode) && p.priceMode === "LIST"],
+    ["価格 CF 仕入値だけ手入力", (p) => !isPlCode(p.productCode) && p.priceMode === "DISCOUNT" && p.costRate == null],
+    ["価格 CF 手入力", (p) => !isPlCode(p.productCode) && p.priceMode === "MANUAL"],
+    ["価格 PL 値引き販売", (p) => isPlCode(p.productCode) && p.variations.length >= 2 && p.variations.every((v) => v.priceMode === "DISCOUNT")],
+    ["価格 PL 定価販売", (p) => isPlCode(p.productCode) && p.variations.some((v) => v.isRepresentative && v.priceMode === "LIST")],
+    ["価格 PL 電球・オプションの値段あり", (p) => isPlCode(p.productCode) && p.variations.some((v) => v.priceMode === "DISCOUNT" && (v.bulbPrice != null || v.option1Price != null))],
+    ["価格 PL ダイコー(型番で仕入率)", (p) => p.productCode.startsWith("DA-") && p.variations.some((v) => v.priceMode === "DISCOUNT")],
+    ["価格 PL 手入力", (p) => isPlCode(p.productCode) && p.variations.some((v) => v.priceMode === "MANUAL")],
   ];
   const picked = new Map<number, Sample>();
   for (const [group, match] of groups) {
@@ -96,6 +111,19 @@ function pick(shape: z.ZodRawShape, src: Record<string, unknown>, omit: string[]
   return out;
 }
 
+// 自動計算する価格の項目(送らない)。価格の決め方が値引き販売・定価販売のとき
+const isAuto = (mode: unknown) => mode === "DISCOUNT" || mode === "LIST";
+function cfAutoKeys(p: Record<string, any>): string[] {
+  // 手入力の商品でも、Amazon・DeNA は販売価格から計算する
+  if (!isAuto(p.priceMode)) return p.channelPriceMode && p.sellingPrice != null ? ["denaPrice"] : [];
+  if (p.listPriceExTax == null) return [];
+  return ["listPriceInTax", "sellingPriceExTax", "sellingPrice", "totalPrice", ...(p.costRate != null ? ["cost", "costInTax"] : []), ...(p.channelPriceMode ? ["denaPrice"] : [])];
+}
+function plRowAutoKeys(v: Record<string, any>): string[] {
+  if (!isAuto(v.priceMode) || v.listPriceExTax == null) return [];
+  return ["listPriceInTax", "sellingPrice", "price", ...(v.costRate != null ? ["cost"] : [])];
+}
+
 async function recreate(s: Sample): Promise<{ newId: number; errors: string[] }> {
   const errors: string[] = [];
   const src = await api<Record<string, any>>("GET", `/api/products/${s.id}`);
@@ -109,8 +137,10 @@ async function recreate(s: Sample): Promise<{ newId: number; errors: string[] }>
   // 1. 商品の登録(代表のバリエーション1つも作られる)。
   //    PL は台帳と同じく行ごとに入れる: 親の行から作られる商品の値は送らず、2. の行の値から作られることを確かめる
   const derived = isPlCode(s.productCode) ? plParentDerivedKeys() : { product: [], lighting: [] };
+  // 自動計算する価格は送らず、定価・率・加算額から計算されることを確かめる(lib/priceCalc.ts)
+  const autoProduct = isPlCode(s.productCode) ? [] : cfAutoKeys(src);
   const body = {
-    ...pick(productBody.shape, src, ["numbering", "lightingAttrs", "fanAttrs", ...derived.product.filter((k) => k !== "category" && k !== "name")]), // 商品名と種別は登録に必要なので送る(行の値で作り直される)
+    ...pick(productBody.shape, src, ["numbering", "lightingAttrs", "fanAttrs", ...autoProduct, ...derived.product.filter((k) => k !== "category" && k !== "name")]), // 商品名と種別は登録に必要なので送る(行の値で作り直される)
     ...(src.lightingAttrs && { lightingAttrs: pick(lightingAttrsBody.shape, src.lightingAttrs, derived.lighting) }),
     ...(src.fanAttrs && { fanAttrs: pick(fanAttrsBody.shape, src.fanAttrs) }),
   };
@@ -119,7 +149,7 @@ async function recreate(s: Sample): Promise<{ newId: number; errors: string[] }>
   // 2. バリエーション: 1つ目は登録で作られたものを更新し、2つ目からは追加する。行ごとの画像(PL)も置き換える
   const firstId = created.variations[0].id as number;
   for (const v of src.variations as Array<Record<string, any>>) {
-    const vb = pick(variationBody.shape, v);
+    const vb = pick(variationBody.shape, v, isPlCode(s.productCode) ? plRowAutoKeys(v) : []);
     try {
       let saved: { id: number };
       if (v.variationNo === src.variations[0].variationNo) {
@@ -154,8 +184,10 @@ async function recreate(s: Sample): Promise<{ newId: number; errors: string[] }>
     if (src.setComponents?.length) {
       await api("PUT", `/api/products/${created.id}/set-components`, src.setComponents.map((c: any) => ({ role: c.role, componentModel: c.componentModel, qty: c.qty })));
     }
-    if (src.channelPrices?.length) {
-      await api("PUT", `/api/products/${created.id}/channel-prices`, src.channelPrices.map((c: any) => ({ channelCode: c.channel.code, price: c.price })));
+    // Amazon の価格を自動計算する商品は、Amazon の価格を送らない(計算した値が入ることを確かめる)
+    const prices = (src.channelPrices ?? []).filter((c: any) => !(autoProduct.includes("denaPrice") && c.channel.code === "amazon"));
+    if (prices.length) {
+      await api("PUT", `/api/products/${created.id}/channel-prices`, prices.map((c: any) => ({ channelCode: c.channel.code, price: c.price })));
     }
   } catch (e) {
     errors.push(`セット構成・価格: ${(e as Error).message}`);

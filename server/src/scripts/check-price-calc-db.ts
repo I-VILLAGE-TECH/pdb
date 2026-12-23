@@ -56,9 +56,11 @@ async function main() {
         priceAddon: p.priceAddon,
         processingFee: p.processingFee,
         channelPriceMode: p.channelPriceMode as ChannelPriceMode | null,
+        sellingPrice: p.sellingPrice,
       });
       for (const [k, got] of Object.entries(r)) {
-        const want = k === "amazonPrice" ? (p.channelPrices[0]?.price ?? null) : p[k as keyof typeof p];
+        // Amazon の 0 は価格の行を作らない(取り込みと同じ)
+        const want = k === "amazonPrice" ? (p.channelPrices[0]?.price ?? 0) : p[k as keyof typeof p];
         tally(`CF ${k}`, want === got, `${p.productCode}: DB ${want} 計算 ${got}`);
       }
     }
