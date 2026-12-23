@@ -118,6 +118,12 @@ export type Product = {
   costInTax: number | null;
   sellingPriceExTax: number | null;
   priceAddon: number | null;
+  // 価格の自動計算(CF。PL は行の項目)
+  priceMode: string | null; // DISCOUNT 値引き販売 / LIST 定価販売 / MANUAL・null 手入力
+  costRate: number | null;
+  sellingRate: number | null;
+  processingFee: number | null;
+  channelPriceMode: string | null; // DIVIDE ÷0.9・÷0.93 / SAME 販売価格と同じ
   pointRate: string | null;
   shippingEstimate: number | null;
   height2Mm: number | null;

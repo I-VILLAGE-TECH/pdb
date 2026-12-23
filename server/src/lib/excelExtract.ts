@@ -1,5 +1,6 @@
 // 現行2ブック（ペンダントライト一覧.xlsm / シーリングファン一覧.xlsb）の解析
 // Web画面のインポートと CLI(scripts/import-excel.ts) の両方で使う
+import { parseCfPriceFormulas, parsePlPriceFormulas } from "./priceCalc.js";
 import * as XLSX from "xlsx";
 import { plRowColumns, plRowImages } from "./plRowColumns.js";
 import { cfStatusFromArrival } from "./cfArrival.js";
@@ -230,8 +231,13 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
   const sheetModes = new Map<string, string | null>();
   // 行のシート上の位置(HTML出力: 商品グループ内の行をシート順に並べる)
   const rowPos = new Map<Row, number>();
+  // 価格の列(AA 仕入値・AC 定価税込・AD 販売価格・AW 合計)の式。率・加算額を読み取る(lib/priceCalc.ts)
+  const priceFormulas = new Map<Row, { aa?: string; ac?: string; ad?: string; aw?: string }>();
   for (const sheetName of sheets) {
     const rows = sheetRows(wb, sheetName);
+    const ws = wb.Sheets[sheetName];
+    const top = XLSX.utils.decode_range(ws["!ref"] ?? "A1").s.r;
+    const formulaAt = (ri: number, col: number): string | undefined => ws[XLSX.utils.encode_cell({ r: top + ri, c: col })]?.f;
     checkHeaders(rows, sheetName, 2, PL_HEADER_ANCHORS[sheetName] ?? []);
     sheetModes.set(sheetName, s(rows[0]?.[0]));
     let lastParentCode: string | null = null;
@@ -248,6 +254,7 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
       }
       lastParentCode = parentCode;
       rowPos.set(row, ri);
+      priceFormulas.set(row, { aa: formulaAt(ri, 26), ac: formulaAt(ri, 28), ad: formulaAt(ri, 29), aw: formulaAt(ri, 48) });
       const makerCode = s(row[7]);
       if (makerCode && !makers.has(makerCode)) {
         makers.set(makerCode, {
@@ -331,6 +338,13 @@ export function extractPl(wb: XLSX.WorkBook): ExtractResult {
         modelNumber: rawS(r[24]), // 末尾スペースも現行出力(ページ名等)に効くため生値
         janCode: s(r[91]),
         price: numInt(r[48]) ?? numInt(r[29]),
+        // 行ごとの価格(AA〜AW)と、式から読み取った率(価格の自動計算。lib/priceCalc.ts)
+        cost: numInt(r[26]), // AA 仕入値(税抜)
+        sellingPrice: numInt(r[29]), // AD 販売価格(税込)
+        bulbPrice: numFloat(r[34]), // AI 組み合わせ電球 1 つの値段(税抜)
+        option1Price: numInt(r[40]), // AO 組み合わせ製品(1)の値段
+        option2Price: numInt(r[46]), // AU 組み合わせ製品(2)の値段
+        ...parsePlPriceFormulas(priceFormulas.get(r) ?? {}, r[24] == null ? null : String(r[24])),
         isRepresentative: r === p,
         sortNo: numInt(r[19]),
         detail: s(r[93]), // 行ごとの機能詳細(結合済み)。FS独自コメント(6)の電球タブ本文
@@ -710,7 +724,11 @@ export function extractCf(wb: XLSX.WorkBook): ExtractResult {
       listPriceExTax: numInt(row[39]),
       listPriceInTax: numInt(row[40]),
       sellingPriceExTax: numInt(row[45]),
-      priceAddon: cfPriceAddon(formulaAt(ri, 45)), // 販売価格の加算額(AT 列の式から)
+      // 価格の決め方・率・加工費・Amazon の決め方を、AO・AR・AT・AV の式から読み取る(lib/priceCalc.ts)
+      ...parseCfPriceFormulas({ ao: formulaAt(ri, 40), ar: formulaAt(ri, 43), at: formulaAt(ri, 45), av: formulaAt(ri, 47) }),
+      // 定価(税別)に小数がある商品は、DB では整数になり計算すると変わるため手入力にする
+      ...(typeof row[39] === "number" && !Number.isInteger(row[39]) && { priceMode: "MANUAL" }),
+      priceAddon: cfPriceAddon(formulaAt(ri, 45)), // 販売価格の加算額(AT 列の式から。定価(税込)を手で入れた商品でも読む)
       sellingPrice: numInt(row[46]),
       totalPrice: numInt(row[46]),
       priceControlled: flag(row[38]),
@@ -805,7 +823,7 @@ const IMPORT_SHEETS = [
 ];
 
 export function extractWorkbook(buffer: Buffer): ExtractResult {
-  const wb = XLSX.read(buffer, { type: "buffer", cellDates: true, cellFormula: true, sheets: IMPORT_SHEETS }); // 式は CF の加算額に使う
+  const wb = XLSX.read(buffer, { type: "buffer", cellDates: true, cellFormula: true, sheets: IMPORT_SHEETS }); // 式は価格の率・加算額の読み取りに使う
   if (wb.SheetNames.includes(CF_SHEET)) return extractCf(wb);
   if (wb.SheetNames.includes(PL_SHEET)) return extractPl(wb);
   throw new Error(

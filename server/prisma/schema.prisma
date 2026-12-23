@@ -246,6 +246,12 @@ model Product {
   isOpenPrice      Boolean  @default(false) @map("is_open_price") // 定価"O"=オープン価格
   sellingPriceExTax Int?    @map("selling_price_extax") // 販売価格(税抜)
   priceAddon       Int?     @map("price_addon") // 販売価格の加算額(CF)。台帳 AT 列の式 ROUND((AN*率)+3000+450,0) の足している数字(加工費の 5000 は除く)
+  // 価格の自動計算(lib/priceCalc.ts。CF は商品ごと、PL は行ごとに持つ。率は手打ち)
+  priceMode        String?  @map("price_mode") // 価格の決め方 DISCOUNT 値引き販売 / LIST 定価販売 / MANUAL・null 手入力(計算しない)
+  costRate         Float?   @map("cost_rate") // 仕入率(定価(税別)に掛ける)。null なら仕入値は手入力
+  sellingRate      Float?   @map("selling_rate") // 販売率(値引き販売)
+  processingFee    Int?     @map("processing_fee") // 加工費(CF)。率を掛けずに足す額(台帳の (AN-5000)*率 の 5000)
+  channelPriceMode String?  @map("channel_price_mode") // CF の Amazon・DeNA の価格 DIVIDE 販売価格÷0.9・÷0.93 / SAME 販売価格と同じ / null 手入力
   sellingPrice     Int?     @map("selling_price") // 販売価格(税込)
   totalPrice       Int?     @map("total_price") // 合計販売価格(税込・組み合わせ含む)
   priceControlled  Boolean  @default(false) @map("price_controlled") // 価格統制フラグ
@@ -452,6 +458,16 @@ model ProductVariation {
 
   stockQty Int  @default(0) @map("stock_qty") // 在庫数（実数）
   price    Int? // このSKUの価格（絶対値）
+  // PL の行ごとの価格(台帳 AA〜AW)と自動計算の項目(lib/priceCalc.ts)。price が AW 合計販売価格
+  cost          Int?    @map("cost") // AA 仕入値(税抜)
+  sellingPrice  Int?    @map("selling_price") // AD 販売価格(税込)
+  bulbPrice     Float?  @map("bulb_price") // AI 組み合わせ電球 1 つの値段(税抜。小数あり)
+  option1Price  Int?    @map("option1_price") // AO 組み合わせ製品(1)の値段(税抜)
+  option2Price  Int?    @map("option2_price") // AU 組み合わせ製品(2)の値段(税抜)
+  priceMode     String? @map("price_mode") // 価格の決め方 DISCOUNT / LIST / MANUAL・null(products.price_mode と同じ)
+  costRate      Float?  @map("cost_rate") // 仕入率
+  sellingRate   Float?  @map("selling_rate") // 販売率
+  priceAddon    Int?    @map("price_addon") // 加算額(新規登録の既定 3000)
 
   isRepresentative Boolean @default(false) @map("is_representative")
   sortNo           Int?    @map("sort_no")

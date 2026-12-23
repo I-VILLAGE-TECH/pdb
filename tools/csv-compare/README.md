@@ -69,3 +69,18 @@ tools/csv-compare/roundtrip.sh   # 約4分。先に golden.sh init が必要
 - 見本を画面と同じ API(商品の登録・バリエーションの追加と更新・画像のアップロード)で登録し直し、前後の全出力と DB の値を比べる
   (処理は server/test/roundtrip/recreate.ts。元の商品は型番を変えて論理削除し、登録し直した商品を元の id に付け替える)
 - 結果は `product-db/tmp/roundtrip/`(samples.tsv・db_diff_summary.tsv・db_diff.tsv・output_diff.txt)。違いが無くなれば終了コード 0
+- 価格の決め方(値引き販売・定価販売・手入力など)ごとの見本も選ぶ。自動計算の価格は送らず、サーバーの計算で台帳と同じ値になるかを確かめる
+
+## 画面から価格を変えたときの確認(edit-check.sh)
+
+画面から価格の入力(定価・率・加算額・電球の値段など)を変えたとき、自動計算の結果が正しく、出力が価格の数字だけ変わるかを確かめる。
+
+```sh
+cd product-db
+tools/csv-compare/edit-check.sh   # 先に golden.sh init が必要
+```
+
+- 正解用の DB を `productdb_editcheck` に写し、変える前の全出力を作る
+- 見本を画面と同じ API で編集する(server/test/roundtrip/edit-prices.ts)。編集のあとの DB の価格が計算と合うかを確かめ、edits.json に残す
+- 変えたあとの全出力を作り、edit_diff.py で比べる。違ってよいのは「編集した商品の行」で「変わった価格の数字(と割引率の表示)」だけ
+- 結果は `product-db/tmp/editcheck/`。問題が無ければ終了コード 0

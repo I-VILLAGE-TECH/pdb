@@ -1,6 +1,7 @@
 // 商品の入力項目の定義(新規登録・詳細の編集・バリエーション(台帳の行)の編集で共通)。
 // key は API の項目名。「tags.style1」のように . を含むものは JSON の項目(タグ・取付の注意書き・動画HTML)の中の値。
 // ［AY］などは台帳の列(ペンダントライト一覧 / シーリングファンデータ)
+import { CHANNEL_PRICE_MODE_OPTIONS, PRICE_MODE_OPTIONS } from "./priceAuto";
 
 export type Field = {
   key: string;
@@ -33,13 +34,20 @@ export const PRODUCT_SECTIONS: Section[] = [
   {
     title: "価格",
     fields: [
+      // 価格の自動計算(CF は商品ごと。PL は台帳の行ごとに入れる)。率は手打ち
+      // 入れる項目(価格の決め方・定価・率・加算額)→ 計算する価格の順
+      { key: "priceMode", label: "価格の決め方", type: "select", options: PRICE_MODE_OPTIONS, book: "CF" },
+      { key: "listPriceExTax", label: "定価(税抜)", type: "number" },
+      { key: "isOpenPrice", label: "オープン価格", type: "checkbox" },
+      { key: "costRate", label: "仕入率（定価に掛ける。空なら仕入値は手入力）", type: "number", book: "CF" },
+      { key: "sellingRate", label: "販売率（値引き販売）", type: "number", book: "CF" },
+      { key: "priceAddon", label: "販売価格の加算額", type: "number", book: "CF" },
+      { key: "processingFee", label: "加工費（率を掛けずに足す額）", type: "number", book: "CF" },
+      { key: "channelPriceMode", label: "Amazon・DeNA の価格", type: "select", options: CHANNEL_PRICE_MODE_OPTIONS, book: "CF" },
+      { key: "listPriceInTax", label: "定価(税込)", type: "number" },
       { key: "cost", label: "仕入値(税抜)", type: "number" },
       { key: "costInTax", label: "仕入値(税込)", type: "number" },
-      { key: "listPriceExTax", label: "定価(税抜)", type: "number" },
-      { key: "listPriceInTax", label: "定価(税込)", type: "number" },
-      { key: "isOpenPrice", label: "オープン価格", type: "checkbox" },
       { key: "sellingPriceExTax", label: "販売価格(税抜)", type: "number" },
-      { key: "priceAddon", label: "販売価格の加算額", type: "number", book: "CF" },
       { key: "sellingPrice", label: "販売価格(税込)", type: "number" },
       { key: "totalPrice", label: "合計販売価格(税込)", type: "number" },
       { key: "priceControlled", label: "価格統制", type: "checkbox" },
@@ -261,10 +269,20 @@ export const PL_ROW_SECTIONS: Section[] = [
   {
     title: "価格・寸法",
     fields: [
+      // 入れる項目(価格の決め方・定価・率・加算額・電球とオプションの値段)→ 計算する価格の順
+      { key: "priceMode", label: "価格の決め方", type: "select", options: PRICE_MODE_OPTIONS },
       { key: "listPriceExTax", label: "定価(税抜)［AB］", type: "number" },
-      { key: "listPriceInTax", label: "定価(税込)［AC］", type: "number" },
       { key: "isOpenPrice", label: "オープン価格（AC が O）", type: "checkbox" },
-      { key: "price", label: "販売価格［AW］", type: "number" },
+      { key: "costRate", label: "仕入率（空なら仕入値は手入力）", type: "number" },
+      { key: "sellingRate", label: "販売率（値引き販売）", type: "number" },
+      { key: "priceAddon", label: "加算額（値引き販売）", type: "number" },
+      { key: "bulbPrice", label: "組み合わせ電球1つの値段［AI］（×メイン電球数）", type: "number" },
+      { key: "option1Price", label: "組み合わせ製品(1)の値段［AO］", type: "number" },
+      { key: "option2Price", label: "組み合わせ製品(2)の値段［AU］", type: "number" },
+      { key: "listPriceInTax", label: "定価(税込)［AC］", type: "number" },
+      { key: "cost", label: "仕入値(税抜)［AA］", type: "number" },
+      { key: "sellingPrice", label: "販売価格(税込)［AD］", type: "number" },
+      { key: "price", label: "合計販売価格［AW］", type: "number" },
       { key: "widthMm", label: "幅(mm)［AY］", type: "number" },
       { key: "depthMm", label: "奥行(mm)［AZ］", type: "number" },
       { key: "heightMm", label: "高さ(mm)［BA］", type: "number" },

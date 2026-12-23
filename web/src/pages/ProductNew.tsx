@@ -14,6 +14,7 @@ import {
   toState,
   type FormState,
 } from "../lib/productFields";
+import { AUTO_NOTE, applyCfAuto, applyPlRowAuto, cfAutoKeys, defaultCfAddon, plRowAutoKeys } from "../lib/priceAuto";
 
 type ParentKeys = { product: string[]; lighting: string[]; imageTypes: string[] };
 
@@ -58,11 +59,13 @@ export function ProductNew() {
   });
   const allProductFields = useMemo(() => PRODUCT_SECTIONS.flatMap((s) => s.fields), []);
   const rowFields = useMemo(() => fieldsOf(PL_ROW_SECTIONS, "PL"), []);
-  const [form, setForm] = useState<FormState>(() => toState(allProductFields, null));
+  // 価格の決め方の既定は値引き販売(率は手打ち。CF の加算額は種別・延長パイプから既定値を入れる)
+  const [form, setForm] = useState<FormState>(() => toState(allProductFields, { priceMode: "DISCOUNT", channelPriceMode: "DIVIDE" }));
+  const [addonTouched, setAddonTouched] = useState(false);
   const [lighting, setLighting] = useState<FormState>(() => toState(LIGHTING_FIELDS, null));
   const [fan, setFan] = useState<FormState>(() => toState(FAN_FIELDS, null));
   // PL の親の行(V01)。台帳と同じく、寸法・電球・定価などは行で入れ、商品の値は保存のときサーバーが行から作る
-  const [row, setRow] = useState<FormState>(() => toState(rowFields, { listed: true, rowKind: "単品" }));
+  const [row, setRow] = useState<FormState>(() => toState(rowFields, { listed: true, rowKind: "単品", priceMode: "DISCOUNT", priceAddon: 3000 }));
   const [rowImages, setRowImages] = useState<Record<string, string>>({});
 
   // 型番は「型番を決める項目」を入れると自動で決まる(サーバーで採番)。台帳に無い形の型番だけ手で入れる
@@ -121,6 +124,12 @@ export function ProductNew() {
 
   const isLighting = head.category === "PENDANT_LIGHT" || head.category === "CEILING_LIGHT";
   const isFan = head.category === "CEILING_FAN";
+
+  // CF の加算額の既定値: モーターを含む商品は 3450、延長パイプは長さで 500〜1500(資料 09 §2-6)。手で直したら変えない
+  useEffect(() => {
+    if (scheme !== "CF" || addonTouched) return;
+    setForm((s) => applyCfAuto({ ...s, priceAddon: String(defaultCfAddon(cfNum.genre, fan.extensionPipe)) }));
+  }, [scheme, addonTouched, cfNum.genre, fan.extensionPipe]);
 
   useEffect(() => {
     api<Maker[]>("/api/makers").then(setMakers).catch(() => {});
@@ -406,7 +415,9 @@ export function ProductNew() {
                 <FieldGrid
                   fields={section.fields.filter((f) => f.key !== "skuCode")}
                   state={row}
-                  onChange={(k, v) => setRow((s) => ({ ...s, [k]: v }))}
+                  onChange={(k, v) => setRow((s) => applyPlRowAuto({ ...s, [k]: v }))}
+                  readOnly={plRowAutoKeys(row)}
+                  readOnlyNote={AUTO_NOTE}
                   idPrefix="row"
                 />
               </div>
@@ -434,7 +445,17 @@ export function ProductNew() {
         {sections.map((section) => (
           <div className="panel" key={section.title}>
             <h3 style={{ marginTop: 0 }}>{section.title}</h3>
-            <FieldGrid fields={section.fields} state={form} onChange={(k, v) => setForm((s) => ({ ...s, [k]: v }))} idPrefix="p" />
+            <FieldGrid
+              fields={section.fields}
+              state={form}
+              onChange={(k, v) => {
+                if (k === "priceAddon") setAddonTouched(true);
+                setForm((s) => (isPl ? { ...s, [k]: v } : applyCfAuto({ ...s, [k]: v })));
+              }}
+              readOnly={isPl ? undefined : cfAutoKeys(form)}
+              readOnlyNote={AUTO_NOTE}
+              idPrefix="p"
+            />
           </div>
         ))}
 

@@ -21,6 +21,7 @@ import {
   type CodeProposal,
   type Numbering,
 } from "../lib/productCode.js";
+import { calcCf, calcPlRow, type ChannelPriceMode, type PriceMode } from "../lib/priceCalc.js";
 import { PL_PARENT_IMAGE_TYPES, plParentDerivedKeys, plParentIndex, plProductPatchFromParentRow, plRowKindError } from "../lib/plParentRow.js";
 
 export const productsRouter = Router();
@@ -570,6 +571,12 @@ export const productBody = z.object({
   isOpenPrice: z.boolean().optional(),
   sellingPriceExTax: z.number().int().nullish(),
   priceAddon: z.number().int().nullish(), // 販売価格の加算額(CF)
+  // 価格の自動計算(CF。lib/priceCalc.ts)。率は手打ち
+  priceMode: z.enum(["DISCOUNT", "LIST", "MANUAL"]).nullish(),
+  costRate: z.number().min(0).max(10).nullish(),
+  sellingRate: z.number().min(0).max(10).nullish(),
+  processingFee: z.number().int().nullish(),
+  channelPriceMode: z.enum(["DIVIDE", "SAME"]).nullish(),
   sellingPrice: z.number().int().nullish(),
   totalPrice: z.number().int().nullish(),
   priceControlled: z.boolean().optional(),
@@ -730,6 +737,8 @@ type CreateInput = Omit<z.infer<typeof productBody>, "numbering" | "productCode"
  * 台帳の形(PL・その他別管理一覧FS・CF)でない型番は、管理者だけが登録できる
  */
 async function assertManualCode(tx: Tx, productCode: string, makerId: number | null | undefined, isAdmin: boolean) {
+  // roundtrip.sh(取込済みの商品を同じ型番で登録し直す確認)が起動したサーバーだけ、確かめない(本番では効かない)
+  if (process.env.ROUNDTRIP_SKIP_CODE_CHECK === "1" && process.env.NODE_ENV !== "production") return;
   const makerCode = makerId != null ? (await tx.maker.findUnique({ where: { id: makerId }, select: { makerCode: true } }))?.makerCode : null;
   const kind = manualCodeKind(productCode, makerCode);
   if (!kind) {
@@ -770,7 +779,7 @@ async function createProduct(
     const body = withCfStatus({ ...rest, ...codeFields, productCode }, rest.category, true);
     if (body.sheetRow == null) body.sheetRow = await nextSheetRow(tx, productCode);
     try {
-      return await tx.product.create({
+      const created = await tx.product.create({
         data: {
           ...(jsonNulls(body) as Prisma.ProductUncheckedCreateInput),
           releaseDate: releaseDate ? new Date(releaseDate) : null,
@@ -785,6 +794,11 @@ async function createProduct(
             },
           },
         },
+        include: { variations: true, lightingAttrs: true, fanAttrs: true },
+      });
+      await recalcCfPrices(tx, created.id); // 価格の自動計算(CF)
+      return await tx.product.findUniqueOrThrow({
+        where: { id: created.id },
         include: { variations: true, lightingAttrs: true, fanAttrs: true },
       });
     } catch (e) {
@@ -906,30 +920,34 @@ productsRouter.put("/:id", async (req, res, next) => {
     await assertCodeUnchanged(req, id, input.productCode);
     const current = await prisma.product.findUniqueOrThrow({ where: { id }, select: { category: true } });
     const body = withCfStatus(input, input.category ?? current.category, false);
-    const product = await prisma.product.update({
-      where: { id },
-      data: {
-        ...(jsonNulls(body) as Prisma.ProductUpdateInput),
-        ...(releaseDate !== undefined && {
-          releaseDate: releaseDate ? new Date(releaseDate) : null,
-        }),
-        ...(lightingAttrs && {
-          lightingAttrs: {
-            upsert: {
-              create: jsonNulls(lightingAttrs) as Prisma.ProductLightingAttrsCreateWithoutProductInput,
-              update: jsonNulls(lightingAttrs) as Prisma.ProductLightingAttrsUpdateWithoutProductInput,
+    const product = await prisma.$transaction(async (tx) => {
+      await tx.product.update({
+        where: { id },
+        data: {
+          ...(jsonNulls(body) as Prisma.ProductUpdateInput),
+          ...(releaseDate !== undefined && {
+            releaseDate: releaseDate ? new Date(releaseDate) : null,
+          }),
+          ...(lightingAttrs && {
+            lightingAttrs: {
+              upsert: {
+                create: jsonNulls(lightingAttrs) as Prisma.ProductLightingAttrsCreateWithoutProductInput,
+                update: jsonNulls(lightingAttrs) as Prisma.ProductLightingAttrsUpdateWithoutProductInput,
+              },
             },
-          },
-        }),
-        ...(fanAttrs && {
-          fanAttrs: {
-            upsert: {
-              create: jsonNulls(fanAttrs) as Prisma.ProductFanAttrsCreateWithoutProductInput,
-              update: jsonNulls(fanAttrs) as Prisma.ProductFanAttrsUpdateWithoutProductInput,
+          }),
+          ...(fanAttrs && {
+            fanAttrs: {
+              upsert: {
+                create: jsonNulls(fanAttrs) as Prisma.ProductFanAttrsCreateWithoutProductInput,
+                update: jsonNulls(fanAttrs) as Prisma.ProductFanAttrsUpdateWithoutProductInput,
+              },
             },
-          },
-        }),
-      },
+          }),
+        },
+      });
+      await recalcCfPrices(tx, id); // 価格の自動計算(CF)
+      return tx.product.findUniqueOrThrow({ where: { id } });
     });
     res.json(product);
   } catch (e) {
@@ -960,7 +978,17 @@ export const variationBody = z.object({
   modelNumber: z.string().nullish(),
   janCode: z.string().nullish(),
   stockQty: z.number().int().min(0).default(0),
-  price: z.number().int().nullish(),
+  price: z.number().int().nullish(), // PL は AW 合計販売価格
+  // PL の行ごとの価格と自動計算(lib/priceCalc.ts)。率は手打ち
+  cost: z.number().int().nullish(), // AA 仕入値(税抜)
+  sellingPrice: z.number().int().nullish(), // AD 販売価格(税込)
+  bulbPrice: z.number().nullish(), // AI 組み合わせ電球 1 つの値段
+  option1Price: z.number().int().nullish(), // AO
+  option2Price: z.number().int().nullish(), // AU
+  priceMode: z.enum(["DISCOUNT", "LIST", "MANUAL"]).nullish(),
+  costRate: z.number().min(0).max(10).nullish(),
+  sellingRate: z.number().min(0).max(10).nullish(),
+  priceAddon: z.number().int().nullish(),
   isRepresentative: z.boolean().optional(),
   sortNo: z.number().int().nullish(),
   // SKU コード。追加で省略すると「型番+枝番」で付ける(台帳の SKU をそのまま使うときに送る)
@@ -1018,6 +1046,59 @@ export const variationBody = z.object({
 });
 
 const isPlCode = (code: string) => /^[A-Z]+-\d/.test(code);
+
+/**
+ * CF の価格を、商品の率・加算額・加工費から計算し直して保存する(lib/priceCalc.ts)。
+ * 手入力の商品・PL は何もしない。Amazon の価格は連携先ごとの価格(amazon)に入れる
+ */
+async function recalcCfPrices(tx: Tx, productId: number) {
+  const p = await tx.product.findUniqueOrThrow({ where: { id: productId } });
+  if (isPlCode(p.productCode)) return;
+  const { amazonPrice, ...fields } = calcCf({
+    priceMode: p.priceMode as PriceMode | null,
+    listPriceExTax: p.listPriceExTax,
+    costRate: p.costRate,
+    sellingRate: p.sellingRate,
+    priceAddon: p.priceAddon,
+    processingFee: p.processingFee,
+    channelPriceMode: p.channelPriceMode as ChannelPriceMode | null,
+    sellingPrice: p.sellingPrice, // 手入力の商品の Amazon・DeNA
+  });
+  if (Object.keys(fields).length > 0) await tx.product.update({ where: { id: productId }, data: fields });
+  if (amazonPrice != null) {
+    const ch = await tx.channel.findUnique({ where: { code: "amazon" }, select: { id: true } });
+    if (ch && amazonPrice === 0) {
+      // 取り込みと同じく、0 は Amazon の価格なし(販売価格 0 の部品など)
+      await tx.productChannelPrice.deleteMany({ where: { productId, channelId: ch.id } });
+    } else if (ch) {
+      await tx.productChannelPrice.upsert({
+        where: { productId_channelId: { productId, channelId: ch.id } },
+        create: { productId, channelId: ch.id, price: amazonPrice },
+        update: { price: amazonPrice },
+      });
+    }
+  }
+}
+
+/** PL の行の価格を、行の率・加算額・電球・オプションから計算し直して保存する。変わった項目名を返す(親の行なら商品の値も作り直すため) */
+async function recalcPlRowPrices(tx: Tx, productCode: string, variationId: number): Promise<string[]> {
+  if (!isPlCode(productCode)) return [];
+  const v = await tx.productVariation.findUniqueOrThrow({ where: { id: variationId } });
+  const r = calcPlRow({
+    priceMode: v.priceMode as PriceMode | null,
+    listPriceExTax: v.listPriceExTax,
+    costRate: v.costRate,
+    sellingRate: v.sellingRate,
+    priceAddon: v.priceAddon,
+    bulbPrice: v.bulbPrice,
+    bulbCount: v.mainBulbCount,
+    option1Price: v.option1Price,
+    option2Price: v.option2Price,
+  });
+  const changed = (Object.keys(r) as Array<keyof typeof r>).filter((k) => r[k] !== v[k]);
+  if (changed.length > 0) await tx.productVariation.update({ where: { id: variationId }, data: r });
+  return changed;
+}
 
 // PL の親の行(代表のバリエーション)を直したら、取込と同じ変換で商品の値も作り直す(lib/plParentRow.ts)。
 // changed: 直した項目(今の値と違うもの)。親の行になったときはすべての項目
@@ -1100,8 +1181,9 @@ productsRouter.post("/:id/variations", async (req, res, next) => {
           skuCode: body.skuCode ?? skuCodeOf(product.productCode, body.variationNo),
         },
       });
-      await syncPlRows(tx, productId, { id: created.id, changed: Object.keys(body) });
-      return created;
+      const priced = await recalcPlRowPrices(tx, product.productCode, created.id); // 価格の自動計算(PL の行)
+      await syncPlRows(tx, productId, { id: created.id, changed: [...Object.keys(body), ...priced] });
+      return tx.productVariation.findUniqueOrThrow({ where: { id: created.id } });
     });
     // 子（バリエーション）が2件以上になったら親商品の区分を「バリエーション親」に揃える
     if (product.productKind === "SINGLE" && product._count.variations >= 1) {
@@ -1125,7 +1207,9 @@ productsRouter.put("/:id/variations/:variationId", async (req, res, next) => {
     const variation = await prisma.$transaction(async (tx) => {
       const before = await tx.productVariation.findUniqueOrThrow({ where: { id: variationId, productId } });
       const updated = await tx.productVariation.update({ where: { id: variationId }, data });
-      await syncPlRows(tx, productId, { id: variationId, changed: changedKeys(before, data) });
+      const { productCode } = await tx.product.findUniqueOrThrow({ where: { id: productId }, select: { productCode: true } });
+      const priced = await recalcPlRowPrices(tx, productCode, variationId); // 価格の自動計算(PL の行)
+      await syncPlRows(tx, productId, { id: variationId, changed: [...changedKeys(before, data), ...priced] });
       return tx.productVariation.findUniqueOrThrow({ where: { id: updated.id } });
     });
     res.json(variation);
@@ -1336,6 +1420,7 @@ productsRouter.put("/:id/channel-prices", async (req, res, next) => {
       if (items.length > 0) {
         await tx.productChannelPrice.createMany({ data: items.map((i) => ({ productId, channelId: idOf.get(i.channelCode)!, price: i.price })) });
       }
+      await recalcCfPrices(tx, productId); // 自動計算する Amazon の価格は、送られた値でなく計算した値にする
       return tx.productChannelPrice.findMany({ where: { productId }, include: { channel: true } });
     });
     res.json(saved);
