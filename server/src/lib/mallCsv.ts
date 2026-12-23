@@ -7,6 +7,7 @@ import iconv from "iconv-lite";
 import type { Prisma } from "@prisma/client";
 import { YAHOO_FILE_SPECS, YAHOO_SET_SPECS } from "./mall/yahoo.js";
 import { AMAZON_FILE_SPECS, AMAZON_SET_SPECS } from "./mall/amazon.js";
+import { NEXTENGINE_FILE_SPECS, NEXTENGINE_SET_SPECS } from "./mall/nextengine.js";
 
 export type ProductFull = Prisma.ProductGetPayload<{
   include: {
@@ -72,8 +73,8 @@ export class ExportDataError extends Error {
   }
 }
 
-export const MALL_FILE_SPECS: MallFileSpec[] = [...YAHOO_FILE_SPECS, ...AMAZON_FILE_SPECS];
-export const MALL_SET_SPECS: MallSetSpec[] = [...YAHOO_SET_SPECS, ...AMAZON_SET_SPECS];
+export const MALL_FILE_SPECS: MallFileSpec[] = [...YAHOO_FILE_SPECS, ...AMAZON_FILE_SPECS, ...NEXTENGINE_FILE_SPECS];
+export const MALL_SET_SPECS: MallSetSpec[] = [...YAHOO_SET_SPECS, ...AMAZON_SET_SPECS, ...NEXTENGINE_SET_SPECS];
 
 export function findMallFileSpec(channel: string, fileType: string): MallFileSpec | undefined {
   return MALL_FILE_SPECS.find((s) => s.channel === channel && s.fileType === fileType);
