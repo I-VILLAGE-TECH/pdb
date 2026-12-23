@@ -3,7 +3,8 @@
 // Shopserve用.bas の共通関数: 商品名 / Set小型軽量傾斜等 / Set型番連結 / 商品ページキーワード / 並び順番号 等)を再現する。
 // シートのセル値は商品のカラム(products / product_fan_attrs / set_components。台帳のセルの形は cfColumnValues.ts)から読む。
 import type { Prisma } from "@prisma/client";
-import { cfMakerNotation } from "./cfMakerNames.js";
+import { cfMakerNotationOrNull } from "./cfMakerNames.js";
+import { ExportDataError } from "./exportDataError.js";
 import { cfColumnValues } from "./cfColumnValues.js";
 
 type ProductFull = Prisma.ProductGetPayload<{
@@ -57,9 +58,17 @@ export function cfHasLightModel(p: ProductFull): boolean {
 function makerCode(p: ProductFull): string {
   return p.maker?.makerCode ?? "";
 }
-// メーカー表記(現行の Setメーカー名)。メーカーマスタ(マスタ管理画面)の値を使う
+// メーカー表記(現行の Setメーカー名)。メーカーマスタ(マスタ管理画面)の値を使う。
+// CF 用の表記が未登録のメーカーなら出力を止める(現行 VBA の Stop と同じ。#48続き 12/15 回答 A)
 export function cfMaker(p: ProductFull, iClass: number): string {
-  return cfMakerNotation(p.maker, iClass, exs(p, "makerCellName") || p.maker?.nameJp);
+  const v = cfMakerNotationOrNull(p.maker, iClass, exs(p, "makerCellName") || p.maker?.nameJp);
+  if (v != null) return v;
+  const what = p.maker
+    ? `メーカー「${p.maker.makerCode} ${p.maker.nameJp}」のシーリングファン(CF)用の表記がメーカーマスタに登録されていません`
+    : "メーカーが入っていません";
+  throw new ExportDataError(`${what}。出力を止めました。マスタ管理のメーカーで登録してから出力してください`, [
+    `${p.productCode}: ${what}`,
+  ]);
 }
 
 // Shift_JIS相当のバイト長(VBAの LenB(StrConv(s, vbFromUnicode)) / LenByte)
