@@ -84,3 +84,18 @@ tools/csv-compare/edit-check.sh   # 先に golden.sh init が必要
 - 見本を画面と同じ API で編集する(server/test/roundtrip/edit-prices.ts)。編集のあとの DB の価格が計算と合うかを確かめ、edits.json に残す
 - 変えたあとの全出力を作り、edit_diff.py で比べる。違ってよいのは「編集した商品の行」で「変わった価格の数字(と割引率の表示)」だけ
 - 結果は `product-db/tmp/editcheck/`。問題が無ければ終了コード 0
+
+## 楽天の画像の名前の切り替えの確認(rakuten-image-check.sh)
+
+楽天の画像を「商品ごとの名前」(server/src/lib/rakuten/rakutenItemImages.ts)に切り替えたとき、楽天の CSV・説明文の画像のパスだけが変わるかを確かめる。
+
+```sh
+cd product-db
+tools/csv-compare/rakuten-image-check.sh   # 約1分。先に golden.sh init が必要
+```
+
+- 正解用の DB を `productdb_rakutenimg` に写し、楽天の CSV を作る(切り替える前)
+- 全商品の画像を新しい名前で出す計画を作って登録し、名前(拡張子込み 20 バイト・使える文字)とフォルダの枚数(2,000 枚)を確かめてから切り替える(server/test/roundtrip/rakuten-images.ts)
+  - 名前の付け方を全件で試すため、元画像はすべてあるものとする。`RT_REAL_STORED=1` ならアップロード済みの元画像だけ
+- もう一度楽天の CSV を作り、新しいパスを同じ元画像の通し番号のパスに戻すと切り替える前と同じになるか、新しいパスがすべて登録済みかを確かめる(rakuten_image_diff.py)
+- 結果は `product-db/tmp/rakutenimg/`(item_images.txt・item_images.json・output_check.txt)。問題が無ければ終了コード 0

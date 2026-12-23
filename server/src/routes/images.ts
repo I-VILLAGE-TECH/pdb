@@ -13,6 +13,7 @@ import {
 } from "../lib/imageAssets.js";
 import { IMAGE_OUTPUT_KINDS, planImageOutput, type ImageOutputKind } from "../lib/imageOutputs.js";
 import { ZipStreamWriter } from "../lib/zipStream.js";
+import { rakutenItemImageSummary, setRakutenImageNaming } from "../lib/rakuten/rakutenItemImages.js";
 
 // /api/images — 元画像のアップロード(フォルダ単位の同期)と、画像ファイルの出力(ZIP)
 export const imagesRouter = Router();
@@ -126,6 +127,25 @@ const outputBody = z.object({
   updatedFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   updatedTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   includeDiscontinued: z.boolean().optional(),
+  includeRegistered: z.boolean().optional(),
+});
+
+// 楽天の画像の名前: 今の通し番号(legacy)か、商品ごとの名前(item)か。切り替えると楽天の CSV・説明文の画像が新しい名前になる
+imagesRouter.get("/rakuten-naming", async (_req, res, next) => {
+  try {
+    res.json(await rakutenItemImageSummary());
+  } catch (e) {
+    next(e);
+  }
+});
+imagesRouter.put("/rakuten-naming", requireAdmin, async (req, res, next) => {
+  try {
+    const { mode } = z.object({ mode: z.enum(["legacy", "item"]) }).parse(req.body);
+    await setRakutenImageNaming(mode);
+    res.json(await rakutenItemImageSummary());
+  } catch (e) {
+    next(e);
+  }
 });
 
 imagesRouter.get("/output-kinds", (_req, res) => {

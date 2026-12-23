@@ -18,8 +18,20 @@ export type RakutenCtx = {
   // 画像管理(CF)/(PL) の2行目以降(列: ID・ファイル名・フォルダ1・フォルダ2・リネーム後・ファイルパス)。ファイル名が空の行は除いたもの
   imgCf: any[][];
   imgPl: any[][];
+  // 楽天の画像の新しい名前(lib/rakuten/rakutenItemImages.ts)。切り替えたあとだけ入る。キーは「CF|PL \t 商品管理番号(小文字)」、
+  // 行は画像管理と同じ並び。その商品の行を画像管理より先に探す(新しい名前の無い画像は今の通し番号のまま)
+  itemImg?: Map<string, any[][]>;
   warnings: string[];
 };
+
+/** 行(商品)の画像を探す表。切り替えのあとは、その商品の新しい名前を先に置く */
+function imgRows(ctx: RakutenCtx, book: "CF" | "PL", rowdata: Row): any[][] {
+  const legacy = book === "CF" ? ctx.imgCf : ctx.imgPl;
+  if (!ctx.itemImg) return legacy;
+  const pos = book === "CF" ? CONFIG.CF_SHEET.LISTITEM_PRODUCT_MANAGE_ID_POS : CONFIG.PL_SHEET.LISTITEM_PRODUCT_MANAGE_ID_POS;
+  const items = ctx.itemImg.get(`${book}\t${String(rowdata[pos] ?? "").toLowerCase()}`);
+  return items ? [...items, ...legacy] : legacy;
+}
 
 export const RAKUTEN_SHEET = { CF: CONFIG.CF_SHEET.SHEET_NAME as string, PL: CONFIG.PL_SHEET.SHEET_NAME as string };
 
@@ -66,12 +78,13 @@ function _editRakutenPlCsvProductLevel(ctx: RakutenCtx, rowdata: Row, productMan
   ];
 
   const imgList: any[] = [];
+  const imgPl = imgRows(ctx, "PL", rowdata);
   for (const img_pos of CONFIG_RAKUTEN.IMG_PL_SYS_POS_LIST) {
     const imgName = rowdata[img_pos];
     if (imgName === "" || imgName === "CUSTOM-SIZE") continue;
-    const imgIdx = ctx.imgPl.findIndex((row) => row[1] === imgName);
+    const imgIdx = imgPl.findIndex((row) => row[1] === imgName);
     if (imgIdx === -1) ctx.warnings.push(`画像がアップロードされていません：${imgName}`);
-    else imgList.push("CABINET", "/" + ctx.imgPl[imgIdx][5], productName);
+    else imgList.push("CABINET", "/" + imgPl[imgIdx][5], productName);
   }
   productDataRow = productDataRow.concat(imgList);
   // 楽天の画像は15枚。16枚以上あると負の長さになり GAS と同じく例外(Invalid array length)
@@ -207,12 +220,13 @@ function _editRakutenCsvProductLevel(ctx: RakutenCtx, rowdata: Row, productManag
 
   const imgList: any[] = [];
   const skipList = [C.LISTITEM_IMG_FEATURE1, C.LISTITEM_IMG_FS_FEATURE];
+  const imgCf = imgRows(ctx, "CF", rowdata);
   for (const img_pos of CONFIG_RAKUTEN.IMG_CF_POS_LIST) {
     const imgName = rowdata[img_pos];
     if (imgName === "" || imgName === "CUSTOM-SIZE" || skipList.includes(img_pos)) continue;
-    const imgIdx = ctx.imgCf.findIndex((row) => row[1] === imgName);
+    const imgIdx = imgCf.findIndex((row) => row[1] === imgName);
     if (imgIdx === -1) ctx.warnings.push(`画像がアップロードされていません：${imgName}`);
-    else imgList.push("CABINET", "/" + ctx.imgCf[imgIdx][5], productName);
+    else imgList.push("CABINET", "/" + imgCf[imgIdx][5], productName);
   }
   productDataRow = productDataRow.concat(imgList);
   productDataRow = productDataRow.concat(...Array(15 * 3 - imgList.length).fill(""));
@@ -479,7 +493,7 @@ function _createCfHTML(ctx: RakutenCtx, rowdata: Row): string {
   const C = CONFIG.CF_SHEET;
   const FI = SHOP_DATA.FEATURE_ICON;
   const PIC = SHOP_DATA.COMMON_PIC;
-  const imgValues = ctx.imgCf;
+  const imgValues = imgRows(ctx, "CF", rowdata);
   const html: Record<string, any> = {};
 
   // 01. 入荷予定、即日・在庫切れロゴ
@@ -939,6 +953,7 @@ function _PLCreateHTML(ctx: RakutenCtx, rowdata: Row, shop_type: string): string
 
   // 03. 画像一覧
   const productName = _editRakutenPlProductName(rowdata);
+  const imgPl = imgRows(ctx, "PL", rowdata);
   const imgUrlList: any[] = [];
   for (const imgPos of [P.LISTITEM_IMG_MAIN1, P.LISTITEM_IMG_I1, P.LISTITEM_IMG_I2, P.LISTITEM_IMG_I3, P.LISTITEM_IMG_I4,
     P.LISTITEM_IMG_I5, P.LISTITEM_IMG_I6, P.LISTITEM_IMG_I7, P.LISTITEM_IMG_I8, P.LISTITEM_IMG_I9, P.LISTITEM_IMG_I10,
@@ -947,8 +962,8 @@ function _PLCreateHTML(ctx: RakutenCtx, rowdata: Row, shop_type: string): string
     P.LISTITEM_IMG_F6]) {
     const imgName = rowdata[imgPos];
     if (imgName !== "") {
-      const imgIdx = ctx.imgPl.findIndex((row) => row[1] === imgName);
-      if (imgIdx !== -1) imgUrlList.push(ctx.imgPl[imgIdx][5]);
+      const imgIdx = imgPl.findIndex((row) => row[1] === imgName);
+      if (imgIdx !== -1) imgUrlList.push(imgPl[imgIdx][5]);
     }
   }
   html.imgUrlList = imgUrlList;
